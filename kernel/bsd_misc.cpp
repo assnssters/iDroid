@@ -148,8 +148,10 @@ PersonaTable* personas() {
 }
 
 // Fileports: a descriptor sent in a Mach message (xpc_fd_create). The sender keeps a
-// duplicate at a high descriptor; another process takes it over with pidfd_getfd (or, if
-// that is refused, reopens it through /proc, which works for files).
+// duplicate at a high descriptor and another process takes it over with pidfd_getfd, or
+// reopens it through /proc where that is missing (Linux before 5.6) or refused. The
+// reopen makes a new file description, so the offset and access mode are not kept, and a
+// socket cannot be reopened at all.
 struct Fileport { int32_t host_pid; int32_t fd; };
 struct FileportTable {
   shm::Lock lock;
