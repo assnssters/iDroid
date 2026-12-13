@@ -3,7 +3,9 @@
     package="dev.idroid.panel">
     <!-- No versionCode or versionName here: scripts/build-apk.sh takes them from git. -->
 
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+    <!-- Android 11's app seccomp policy kills calls to pidfd_getfd, which passes XPC file
+         descriptors between iOS processes. Android 12 allows it. -->
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
