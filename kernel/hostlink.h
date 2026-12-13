@@ -24,8 +24,10 @@
 //     without their times iOS sees them bunched, and a finger's speed is taken from the
 //     times. 0, and a client that never says: each happened when it arrived;
 //   a button change: u32 'IDKY', u32 HID usage page, u32 usage, u32 down, u32 0;
-//   a wheel's turn: u32 'IDCR', f32 how far (a watch's Digital Crown: positive scrolls
-//     down, in the units of a scroll event, about a point each), then zeros;
+//   a pointer event: u32 'IDPT', u32 buttons (1 left, 2 right, 4 middle), u32 flags (bit 0:
+//     absolute 0..1 across panel, 0: relative panel pixels), f32 x, f32 y;
+//   a wheel's turn: u32 'IDCR', f32 dy (positive scrolls up/down per device), f32 dx, then
+//     zeros;
 //   a motion sensor's sample: u32 'IDSN', u32 sensor (as 'IDSR'), f32 x, f32 y, f32 z, in
 //     iOS's terms: the device's axes (x to the right, y to the top of the screen, z out of
 //     it), and g (the phone lying face up reads z -1), radians a second (counterclockwise

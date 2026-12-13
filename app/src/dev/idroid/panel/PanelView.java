@@ -1101,7 +1101,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     static boolean isMouseEvent(MotionEvent e) {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return true;
-        if (Build.VERSION.SDK_INT >= 26 && e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return true;
         return e.getPointerCount() > 0 && e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE;
     }
 
@@ -1114,28 +1113,19 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return mask;
     }
 
-    private float[] mouseScale(int viewW, int viewH) {
-        long fs = DisplayLink.frameSize();
-        int pw = (int) (fs >>> 32), ph = (int) fs;
-        if (pw <= 0 || ph <= 0) {
-            synchronized (lock) {
-                if (frame != null) { pw = frame.getWidth(); ph = frame.getHeight(); }
-            }
-        }
-        if (pw <= 0 || ph <= 0) {
-            int[] geom = Device.macPanelGeometry(getContext());
-            pw = geom[0];
-            ph = geom[1];
-        }
-        float sx = (viewW > 0 && pw > 0) ? (float) pw / viewW : 1f;
-        float sy = (viewH > 0 && ph > 0) ? (float) ph / viewH : 1f;
-        return new float[] {sx, sy};
-    }
-
     /** Routes physical mouse and PC trackpad MotionEvents in macOS mode to host pointer/scroll packets. */
     boolean handleMouseEvent(MotionEvent e, int viewW, int viewH) {
         if (!mac || link == null || !isMouseEvent(e)) return false;
         int action = e.getActionMasked();
+        synchronized (lock) {
+            if (splashStart != 0) {
+                if (up(SystemClock.uptimeMillis()) && splashFade == 0 && action == MotionEvent.ACTION_DOWN) {
+                    splashFade = SystemClock.uptimeMillis();
+                    post(this::keepMoving);
+                }
+                return true;
+            }
+        }
         if (action == MotionEvent.ACTION_SCROLL) {
             float vy = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
             float hx = e.getAxisValue(MotionEvent.AXIS_HSCROLL);
@@ -1156,16 +1146,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         float x = e.getX(), y = e.getY();
         int buttons = mouseButtonMask(e);
-        if (Build.VERSION.SDK_INT >= 26 && e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
-            float[] sc = mouseScale(viewW, viewH);
-            float dx = x * sc[0], dy = y * sc[1];
-            mouseHasLast = false;
-            if (dx != 0f || dy != 0f || buttons != mouseButtons) {
-                mouseButtons = buttons;
-                link.pointer(timeOf(e), buttons, 0, dx, dy);
-            }
-            return true;
-        }
         float nx, ny;
         synchronized (lock) {
             if (!screen.isEmpty() && screen.width() > 0 && screen.height() > 0) {
@@ -1192,7 +1172,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent e) {
-        if (handleMouseEvent(e, getWidth(), getHeight())) return true;
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_SCROLL
+                || action == MotionEvent.ACTION_HOVER_ENTER
+                || action == MotionEvent.ACTION_HOVER_MOVE
+                || action == MotionEvent.ACTION_HOVER_EXIT) {
+            if (handleMouseEvent(e, getWidth(), getHeight())) return true;
+        }
         return super.onGenericMotionEvent(e);
     }
 
