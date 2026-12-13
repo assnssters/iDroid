@@ -41,11 +41,9 @@ final class Ui {
     final int bg, card, line, textPrimary, textSecondary, accent, ok, warn, error;
     /** The card's corner, and how tall a row stands. */
     private final int radius, rowHeight;
-    private final Device device;
 
     Ui(Activity a) {
         this.a = a;
-        this.device = Device.current(a);
         bg = a.getColor(R.color.bg);
         card = a.getColor(R.color.card);
         line = a.getColor(R.color.line);
@@ -92,7 +90,7 @@ final class Ui {
 
     /** The guide's words, for the device the app is now (Device.words). */
     CharSequence words(CharSequence s) {
-        return device.words(s);
+        return Device.current(a).words(s);
     }
 
     // ---- text ----
@@ -122,7 +120,7 @@ final class Ui {
     /** A grey paragraph under a card (the about and license pages). */
     void paragraph(LinearLayout parent, CharSequence s) {
         TextView t = label(parent, s, 14, textSecondary);
-        t.setPaddingRelative(dp(4), dp(16), dp(4), 0);
+        t.setPadding(dp(4), dp(16), dp(4), 0);
     }
 
     // ---- cards and rows ----
@@ -131,7 +129,7 @@ final class Ui {
     LinearLayout card(LinearLayout body, String heading) {
         if (heading != null) {
             TextView h = label(body, heading.toUpperCase(Locale.getDefault()), 13, textSecondary);
-            h.setPaddingRelative(dp(16), dp(24), dp(16), 0);
+            h.setPadding(dp(16), dp(24), dp(16), 0);
         }
         LinearLayout g = new LinearLayout(a);
         g.setOrientation(LinearLayout.VERTICAL);
@@ -165,11 +163,11 @@ final class Ui {
     }
 
     private TextView addRow(LinearLayout group, String label, String detail, View trailing,
-                            int padV, int padEnd, View.OnClickListener click) {
+                            int padV, int padRight, View.OnClickListener click) {
         separator(group);
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPaddingRelative(dp(16), padV, padEnd, padV);
+        r.setPadding(dp(16), padV, padRight, padV);
         r.setMinimumHeight(rowHeight);
         if (click != null) {
             r.setBackground(ripple());
@@ -195,8 +193,6 @@ final class Ui {
         Switch toggle = new Switch(a);
         toggle.setChecked(on);
         toggle.setOnCheckedChangeListener(changed);
-        toggle.setClickable(false);
-        toggle.setFocusable(false);
         controlRow(group, label, detail, toggle, v -> toggle.toggle());
         return toggle;
     }
@@ -204,7 +200,7 @@ final class Ui {
     /** A grey note at the foot of a card: what applies at the next boot, a default, a caveat. */
     void footer(LinearLayout card, CharSequence note) {
         TextView t = label(card, note, 13, textSecondary);
-        t.setPaddingRelative(dp(16), dp(2), dp(16), dp(14));
+        t.setPadding(dp(16), dp(2), dp(16), dp(14));
     }
 
     /** A line of a check: a mark in the colour of the verdict, what was checked, the finding. */
@@ -247,7 +243,7 @@ final class Ui {
         bgDrawable.setColor(card);
         bgDrawable.setCornerRadius(dp(8));
         t.setBackground(bgDrawable);
-        t.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
+        t.setPadding(dp(12), dp(10), dp(12), dp(10));
         parent.addView(t, wrap(dp(12)));
         return t;
     }
@@ -275,7 +271,7 @@ final class Ui {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);
-        lp.setMarginEnd(dp(8));
+        lp.rightMargin = dp(8);
         parent.addView(b, lp);
         return b;
     }
@@ -284,7 +280,7 @@ final class Ui {
     void primary(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(accent));
-        b.setTextColor(onColor(accent));
+        b.setTextColor(Color.BLACK);
         b.setMinWidth(dp(120));
     }
 
@@ -312,7 +308,7 @@ final class Ui {
         v.setBackgroundColor(line);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        lp.setMarginStart(dp(16));
+        lp.leftMargin = dp(16);
         group.addView(v, lp);
     }
 
@@ -321,7 +317,7 @@ final class Ui {
         chevron.setText("›");
         chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         chevron.setTextColor(textSecondary);
-        chevron.setPaddingRelative(dp(8), 0, 0, dp(2));
+        chevron.setPadding(dp(8), 0, 0, dp(2));
         // The row's own words say where it goes; the glyph itself is punctuation to a reader.
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return chevron;
@@ -331,11 +327,6 @@ final class Ui {
         int rippleColor = (textPrimary & 0x00FFFFFF) | 0x22000000;
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), null,
                 new ColorDrawable(textPrimary));
-    }
-
-    private static int onColor(int color) {
-        double luma = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color);
-        return luma > 128 ? Color.BLACK : Color.WHITE;
     }
 
     // ---- the glass sheet (the install history, the guest quick actions) ----
