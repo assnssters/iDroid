@@ -33,7 +33,8 @@ public final class MainActivity extends Activity {
     private volatile float guestVolume = -1;  // iOS's, the last said
     private volatile float sentVolume = -1;   // what the phone last told iOS
     private volatile int volumeAtHide = -1;   // the phone's media step when iDroid went behind
-    private volatile boolean phoneWins;       // set outside: the guest's next replay is stale
+    private volatile float staleGuest = -1;   // the guest's level from before the background
+    private volatile long staleUntil;         // how long a record of it is the replay to drop
     private volatile long guestAt;   // when iOS's last came
     private PanelView panel;
     private GuestQuickActions quickActions;
@@ -567,7 +568,8 @@ public final class MainActivity extends Activity {
         // The phone's level is the newer one, and it is the one a route change re-applies
         // from here on. The guard stays up until the answer is whole: an audio-device
         // callback in between must not put the level from before the background back.
-        phoneWins = true;
+        staleGuest = guestVolume;  // what the guest still has, and what its replay will say
+        staleUntil = android.os.SystemClock.uptimeMillis() + 3000;
         guestVolume = now / (float) maxVolume;
         sentVolume = guestVolume;
         volumeAtHide = -1;
@@ -575,10 +577,11 @@ public final class MainActivity extends Activity {
     }
 
     private void onGuestVolume(float v) {
-        if (phoneWins) {
-            phoneWins = false;  // the replay of a level older than the phone's
-            return;
+        if (staleGuest >= 0 && android.os.SystemClock.uptimeMillis() < staleUntil
+                && Math.abs(v - staleGuest) <= 0.5f / maxVolume) {
+            return;  // the replay of the level the guest last knew, older than the phone's
         }
+        staleGuest = -1;
         guestVolume = v;
         guestAt = android.os.SystemClock.uptimeMillis();
         sentVolume = v;  // what the phone has now came from iOS
