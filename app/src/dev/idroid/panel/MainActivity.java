@@ -558,13 +558,19 @@ public final class MainActivity extends Activity {
      */
     private void decideReturn() {
         int saved = volumeAtHide;
-        volumeAtHide = -1;  // answered: the audio callback may apply the guest's level again
         if (saved < 0) return;
         int now = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-        if (now == saved) return;  // nothing was changed outside: the guest's replay stands
+        if (now == saved) {
+            volumeAtHide = -1;  // nothing was changed outside: the guest's replay stands
+            return;
+        }
+        // The phone's level is the newer one, and it is the one a route change re-applies
+        // from here on. The guard stays up until the answer is whole: an audio-device
+        // callback in between must not put the level from before the background back.
         phoneWins = true;
-        guestVolume = now / (float) maxVolume;  // a route change re-applies this, not the old one
+        guestVolume = now / (float) maxVolume;
         sentVolume = guestVolume;
+        volumeAtHide = -1;
         if (volume != null) volume.set(sentVolume);
     }
 
