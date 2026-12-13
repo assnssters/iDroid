@@ -1,0 +1,4 @@
+scripts/test-host.sh    merge=union
+scripts/test-guest.sh   merge=union
+.github/workflows/*.yml  merge=union
+.github/workflows/*.yaml merge=union
