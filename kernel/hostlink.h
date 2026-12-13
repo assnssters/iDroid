@@ -83,12 +83,12 @@ enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMot
 inline constexpr int kSensors = 5;
 
 struct Input {
-  enum Kind : uint32_t { kTouch, kKey, kDisconnected, kWheel, kSensor, kDeviceMotion } kind;
+  enum Kind : uint32_t { kTouch, kKey, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
   int source;  // panel connection that owns the contact until lift or disconnect
-  uint32_t a, b;  // touch: finger, phase; key: usage page << 16 | usage, down; sensor: Sensor
-  float x, y, z;  // touch: x, y; wheel: y, how far; sensor: x, y, z
+  uint32_t a, b;  // touch: finger, phase; key: usage page << 16 | usage, down; sensor: Sensor; pointer: buttons, flags
+  float x, y, z;  // touch: x, y; wheel: x, y; pointer: dx, dy; sensor: x, y, z
   float motion[10];  // device motion: attitude x, y, z, w, rotation rate, user acceleration
-  uint64_t time_ns;  // touch, sensor, device motion: when, on the host's monotonic clock (0: now)
+  uint64_t time_ns;  // touch, pointer, sensor, device motion: when, on the host's monotonic clock (0: now)
 };
 using InputSink = void (*)(const Input&);
 
