@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: BAO <BAO@gitee.com>
+Date: Sun, 13 Dec 2026 12:25:39 +0800
+Subject: [PATCH] guest: send a surface's own chroma plane in its facts
+
+The host places a two-plane texture in its surface cache by the surface's
+own plane offsets and rows, which the kext aligns to the device's linear row
+alignment (64 bytes on the Adreno 840). A view's copy aligns its rows wider,
+to kShadowRowAlign (256), and the facts named the copy's plane: a chroma row
+whose bytes straddle the two alignments (a 1170-wide 4:2:0 picture's 585,
+640 against 768) finds no cache plane and the texture falls back to the
+block's wide home, reading the luma plane as chroma. Red then draws green
+and white magenta in Photos' full-size view, while a 390-wide thumbnail
+whose 195-byte chroma row aligns to 256 either way draws right.
+
+Name the surface's plane 1 offset and row bytes, as the cache reads them.
+
+Upstream-Status: Pending
+Signed-off-by: BAO <BAO@gitee.com>
+---
+ guest/bundle/src/RgfxIOSurface.mm | 19 ++++++++++++++++---
+ 1 file changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/guest/bundle/src/RgfxIOSurface.mm b/guest/bundle/src/RgfxIOSurface.mm
+index b860b8137f8995e64bd8dd60c0d067e9a5cc4fa3..b3f843475aa21dcf99e0cdb60a2b9f226aa40dac 100644
+--- a/guest/bundle/src/RgfxIOSurface.mm
++++ b/guest/bundle/src/RgfxIOSurface.mm
+@@ -874,9 +874,22 @@ struct RgfxSurfaceShadow {
+ 		f.plane_count = static_cast<uint32_t>(IOSurfaceGetPlaneCount(surface));
+ 		f.width = static_cast<uint32_t>(IOSurfaceGetWidth(surface));
+ 		f.height = static_cast<uint32_t>(IOSurfaceGetHeight(surface));
+-		if (planes.size() >= 2) {
+-			f.chroma_offset = planes[1].offset;
+-			f.chroma_bytes_per_row = planes[1].pitch;
++		if (IOSurfaceGetPlaneCount(surface) >= 2) {
++			// The host places a texture in its surface cache by the surface's own planes,
++			// which the kext aligns to the device's linear row alignment. A copy's rows are
++			// aligned wider (kShadowRowAlign), so naming the copy's plane here leaves the
++			// cache no plane to place a chroma row whose bytes straddle the two alignments
++			// (a 1170-wide 4:2:0 picture's 585): the texture falls back to the block's wide
++			// home and reads the luma plane as chroma.
++			uint8_t *base = static_cast<uint8_t *>(IOSurfaceGetBaseAddress(surface));
++			uint8_t *chroma = planeBase(surface, 1);
++			if (base != nullptr && chroma != nullptr) {
++				f.chroma_offset = static_cast<uint64_t>(chroma - base);
++				f.chroma_bytes_per_row = IOSurfaceGetBytesPerRowOfPlane(surface, 1);
++			} else if (planes.size() >= 2) {
++				f.chroma_offset = planes[1].offset;
++				f.chroma_bytes_per_row = planes[1].pitch;
++			}
+ 		}
+ 		f.ycbcr_matrix = ycbcrMatrix(surface);
+ 		return f;
