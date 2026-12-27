@@ -54,7 +54,22 @@ if [ -f /opt/idroid/guest/iDroidAudio.driver/iDroidAudio ] && [ -f /opt/idroid/g
   chmod 644 "$HAL_DIR/Info.plist"
 fi
 
-if [ "$REFRESH_JOBS" = "1" ]; then
+# An opt-in rootless package tree prepared by the host. fwprep install replaces
+# the whole root, so stage these files after installation and before launchd.
+# Keep any packages the user has installed or removed on subsequent boots.
+if [[ -n ${IDROID_PACKAGE_ROOT:-} ]]; then
+  jb="$ROOT_DIR/private/var/jb"
+  install -Dm755 "$IDROID_PACKAGE_ROOT/usr/libexec/idroid-installd" "$ROOT_DIR/usr/libexec/idroid-installd"
+  install -Dm755 "$IDROID_PACKAGE_ROOT/usr/libexec/idroid-pkgclient" "$ROOT_DIR/usr/libexec/idroid-pkgclient"
+  if [[ ! -e $jb && ! -L $jb ]]; then
+    stage=$(mktemp -d "$ROOT_DIR/private/var/.jb.XXXXXXXX")
+    cp -a "$IDROID_PACKAGE_ROOT/private/var/jb" "$stage/jb"
+    test -s "$stage/jb/Library/dpkg/status"
+    mv -T "$stage/jb" "$jb"
+    rmdir "$stage"
+  fi
+  fwprep job -root "$ROOT_DIR" -packages
+elif [ "$REFRESH_JOBS" = "1" ]; then
   fwprep job -root "$ROOT_DIR" >/dev/null || true
 fi
 
