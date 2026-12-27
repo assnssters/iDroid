@@ -93,11 +93,9 @@ HTML_PAGE = """<!doctype html>
   .expanded header { padding: 0 4px; }
   .expanded footer { display: none; }
   .expanded #stage { box-shadow: none; border-radius: 0; }
-  @media (min-aspect-ratio: 1/1) {
-    body.expanded { --top: 0px; }
-    .expanded header { position: absolute; top: var(--safe-top); left: max(8px, env(safe-area-inset-left));
-      height: auto; width: auto; flex-direction: column; align-items: start; gap: 6px; padding-top: 12px; }
-  }
+  body.expanded.side-controls { --top: 0px; }
+  .expanded.side-controls header { position: absolute; top: var(--safe-top); left: max(8px, env(safe-area-inset-left));
+    height: auto; width: auto; flex-direction: column; align-items: start; gap: 6px; padding-top: 12px; }
 </style>
 </head>
 <body>
@@ -274,11 +272,18 @@ function showStatus(s, transport) {
 
 // A snapshot in the HTML also covers a static screen: the panel only sends changes.
 let aspect = 0;
+function fitControls() {
+  // Only move the exit button beside a full-height screen if the margin fits it and a safe inset.
+  const margin = (window.innerWidth - window.innerHeight * aspect) / 2;
+  document.body.classList.toggle('side-controls', aspect > 0 && margin >= 180);
+}
+window.addEventListener('resize', fitControls);
 function visible() {
   const ratio = img.naturalWidth / img.naturalHeight;
   if (ratio && ratio !== aspect) {
     aspect = ratio;
     document.body.style.setProperty('--ratio', ratio);
+    fitControls();
   }
   if (panelReady) statusEl.style.display = 'none';
 }
