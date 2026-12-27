@@ -181,6 +181,17 @@ status line shows **WebSocket** when the upgrade succeeds. Touch events travel i
 order without waiting for a reply after each event. At a round-trip time (RTT) of
 200 ms, waiting for each reply would limit input to five updates per second.
 
+The viewer maps up to five simultaneous pointers to the panel's finger slots (0–4).
+The screen accepts a long press as guest input. **Fullscreen** hides the controls;
+where the browser does not support the Fullscreen API it expands the view within
+the current tab. Use **Exit fullscreen** to bring the controls back.
+
+The small readout above the screen shows decoded frames per second and the time
+for a ping to travel to the viewer and back. A stationary screen can show 0 FPS:
+the panel sends only changes. The MJPEG fallback estimates FPS from the panel's
+frame counter and times its status requests. Neither delay includes iOS processing
+or the time to display a response to a touch.
+
 The browser acknowledges each JPEG after loading it or discarding it for a newer one.
 Each connection can have three unacknowledged images. When a slot opens, the server
 sends the latest available image, skipping intermediate frames. If the upgrade fails,
@@ -192,6 +203,14 @@ boot logo. A fresh Docker volume also needs a firmware download and `fwprep inst
 before the web server starts. Check those timings separately in the container log.
 Run `python3 -m unittest scripts.test_web_panel` with Pillow and wsproto installed to
 test the viewer without a guest.
+
+**Sileo on older Docker builds.** For images with `fwprep sileo` and `ikernel --sileo`,
+the entrypoint accepts `IDROID_PACKAGE_ROOT` pointing to a read-only mount of the
+prepared iDroid bootstrap (`private/var/jb`, `usr/libexec/idroid-installd` and
+`usr/libexec/idroid-pkgclient`). Use a separate, fresh volume and pass `--sileo`
+in `IDROID_ARGS`, plus `--tweaks` only when wanted. The entrypoint stages the tree
+after firmware preparation and refreshes package jobs before launch. Existing
+`private/var/jb` content is preserved. This option does not download any packages.
 
 **Audio link (port `27043`):** streams stereo 48 kHz PCM (Float32 on iPhone, signed 16-bit on
 iPad and Mac) from `/dev/idroid-audio`

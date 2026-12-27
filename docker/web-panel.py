@@ -26,71 +26,123 @@ except ImportError:  # Older hosts running the script outside Docker can still u
     WSConnection = None
 
 FRAME, POWER, TOUCH, KEY = 0x42464449, 0x57504449, 0x43544449, 0x594B4449
+TOUCH_SLOTS = 5  # kernel/iokit.cpp: g_fingers[5]
 
 HTML_PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101114">
 <title>iDroid (Docker)</title>
 <style>
-  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  html { background: #101114; color-scheme: dark; }
   body {
-    margin: 0; background: #111; color: #eee; font-family: system-ui, -apple-system, sans-serif;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    min-height: 100vh; gap: 12px;
+    --ratio: 0.462; --top: 42px; --bottom: 88px; --edge: 8px;
+    --height: 100vh; --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --room: calc(var(--height) - var(--safe-top) - var(--safe-bottom) - var(--top) - var(--bottom) - 2 * var(--edge));
+    --width: calc(var(--room) * var(--ratio));
+    margin: 0; color: #f2f3f6; font: 13px system-ui, -apple-system, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; height: var(--height);
+    padding: calc(var(--safe-top) + var(--edge)) max(var(--edge), env(safe-area-inset-right))
+      calc(var(--safe-bottom) + var(--edge)) max(var(--edge), env(safe-area-inset-left));
+    overflow: hidden; overscroll-behavior: none;
   }
+  @supports (height: 100dvh) { body { --height: 100dvh; } }
+  header, footer { flex: none; width: min(100%, clamp(320px, var(--width), 480px)); }
+  header, .stats, button { display: flex; align-items: center; }
+  header { height: var(--top); justify-content: space-between; padding-bottom: 6px; }
+  .stats { gap: 9px; padding-left: 5px; font-size: 12px; font-variant-numeric: tabular-nums; color: #c0c4cc; }
+  .stats::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #e5b16a; }
+  .live .stats::before { background: #5bdeb1; }
+  .stats b { font-weight: 600; color: #f5f6fa; }
+  .stats span + span { padding-left: 9px; border-left: 1px solid #3a3c42; }
   #stage {
-    position: relative; background: #000; border-radius: 28px; overflow: hidden;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.7), 0 0 0 2px #333;
-    max-height: 86vh; display: flex; align-items: center; justify-content: center;
+    position: relative; flex: none; width: min(100%, var(--width)); aspect-ratio: var(--ratio);
+    background: #000; border-radius: min(28px, 4vh); overflow: hidden;
+    box-shadow: 0 12px 42px #0005, 0 0 0 1px #ffffff25;
+    touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
+  /* Hit-test the stage, never the JPEG. Mobile browsers offer image actions on hold. */
   #screen {
-    display: block; max-height: 86vh; max-width: 92vw; width: auto; height: auto;
-    touch-action: none; cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    -webkit-touch-callout: none;
+    display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none;
+    touch-action: none; -webkit-tap-highlight-color: transparent;
   }
-  #screen:not([src]) { width: min(39vh, 92vw); aspect-ratio: 9 / 19.5; }
+  #screen:not([src]) { visibility: hidden; }
   #status {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(0,0,0,0.75); font-size: 15px; padding: 24px; text-align: center;
+    background: #000c; font-size: 14px; padding: 20px; text-align: center; pointer-events: none;
   }
-  .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  footer { height: var(--bottom); padding-top: 10px; }
+  .bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
   button {
-    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
-    padding: 8px 14px; font-size: 13px; cursor: pointer;
+    cursor: pointer; font: inherit; font-size: 11px; padding: 0; color: #e6e8ee; gap: 4px;
+    height: 52px; justify-content: center; flex-direction: column; touch-action: manipulation;
+    background: #202227; border: 1px solid #303239; border-radius: 12px;
   }
-  button:hover { background: #333; }
-  .meta { font-size: 12px; color: #888; }
+  button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7;
+    stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+  #fullscreen { flex-direction: row; gap: 7px; height: 34px; padding: 0 7px; font-size: 12px; border: 0; background: none; }
+  #fullscreen svg { width: 16px; height: 16px; }
+  @media (hover: hover) { button:hover, #fullscreen:hover { background: #2c3037; } }
+  button:active, #fullscreen:active { background: #393e48; }
+  button:focus-visible { outline: 2px solid #85b9ff; }
+  #meta { color: #999eaa; font-size: 11px; text-align: center; line-height: 26px; white-space: nowrap; }
+  body.expanded { --top: 34px; --bottom: 0px; --edge: 0px; background: #000; }
+  .expanded header { padding: 0 4px; }
+  .expanded footer { display: none; }
+  .expanded #stage { box-shadow: none; border-radius: 0; }
+  @media (min-aspect-ratio: 1/1) {
+    body.expanded { --top: 0px; }
+    .expanded header { position: absolute; top: var(--safe-top); left: max(8px, env(safe-area-inset-left));
+      height: auto; width: auto; flex-direction: column; align-items: start; gap: 6px; padding-top: 12px; }
+  }
 </style>
 </head>
 <body>
+  <header>
+    <div class="stats">
+      <span id="rate" title="Decoded frames per second"><b id="fps">–</b> FPS</span>
+      <span title="Round-trip delay to the viewer"><b id="delay">–</b> ms</span>
+    </div>
+    <button id="fullscreen" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg>
+      <span>Fullscreen</span>
+    </button>
+  </header>
   <div id="stage">
     <img id="screen" data-frame="0" alt="iOS screen" draggable="false">
     <div id="status">Waiting for the first iOS frame…</div>
   </div>
-  <div class="bar">
-    <button onclick="homeSwipe()">Home Swipe</button>
-    <button onclick="sendKey('power')">Wake / Power</button>
-    <button onclick="sendKey('volup')">Vol +</button>
-    <button onclick="sendKey('voldown')">Vol -</button>
-    <button onclick="controlCenter()">Control Center</button>
-  </div>
-  <div class="meta" id="meta">Connecting...</div>
+  <footer>
+    <div class="bar">
+      <button onclick="homeSwipe()" title="Home Swipe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9H3zM9 20v-7h6v7"/></svg>Home</button>
+      <button onclick="sendKey('power')" title="Wake / Power"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9m5-6a9 9 0 1 1-10 0"/></svg>Power</button>
+      <button onclick="sendKey('voldown')" title="Volume down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3zM17 12h5"/></svg>Vol −</button>
+      <button onclick="sendKey('volup')" title="Volume up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3zM17 12h5m-2.5-2.5v5"/></svg>Vol +</button>
+      <button onclick="controlCenter()" title="Control Center"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="6" rx="3"/><rect x="2" y="14" width="20" height="6" rx="3"/><path d="M6 7h.1M18 17h.1" stroke-width="3"/></svg>Control</button>
+    </div>
+    <div id="meta">Connecting...</div>
+  </footer>
 <script>
 const img = document.getElementById('screen');
+const stage = document.getElementById('stage');
 const statusEl = document.getElementById('status');
 const metaEl = document.getElementById('meta');
+const fpsEl = document.getElementById('fps');
+const delayEl = document.getElementById('delay');
+const full = document.getElementById('fullscreen');
 let panelReady = img.hasAttribute('src');
 
-let pointer = null;
+const pointers = new Map();
+const slots = [0, 1, 2, 3, 4];
 let socket;
 const sendQueue = [];
 let flushing = false;
 
 function coords(e) {
-  const r = img.getBoundingClientRect();
+  const r = stage.getBoundingClientRect();
   return [
     Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
     Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
@@ -108,6 +160,7 @@ async function flushQueue() {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(item.body),
+          keepalive: item.body.phase >= 2,
         });
       } catch (_) {}
     }
@@ -123,43 +176,84 @@ function post(path, body) {
     socket.send(JSON.stringify({path, body}));
     return;
   }
-  // Coalesce consecutive move events already queued while keeping down/up/cancel strictly ordered.
-  if (
-    path === '/api/touch' &&
-    body.phase === 1 &&
-    sendQueue.length > 0 &&
-    sendQueue[sendQueue.length - 1].path === '/api/touch' &&
-    sendQueue[sendQueue.length - 1].body.phase === 1
-  ) {
-    sendQueue[sendQueue.length - 1].body = body;
-  } else {
-    sendQueue.push({path, body});
+  // Keep the latest queued move for EACH finger, up to the last gesture boundary.
+  if (body.phase === 1) {
+    for (let i = sendQueue.length - 1; i >= 0 && sendQueue[i].body.phase === 1; --i) {
+      if (sendQueue[i].body.finger === body.finger) {
+        sendQueue.splice(i, 1);
+        break;
+      }
+    }
   }
+  sendQueue.push({path, body});
   if (!socket) flushQueue();
 }
 
-img.addEventListener('pointerdown', (e) => {
+// Keep native selection, the image menu and browser zoom out of guest gestures.
+for (const type of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'touchstart']) {
+  stage.addEventListener(type, e => e.preventDefault(), {passive: false});
+}
+stage.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (pointer !== null) return;
-  img.setPointerCapture(e.pointerId);
-  pointer = e.pointerId;
+  if (e.button !== 0 || !panelReady || pointers.has(e.pointerId)) return;
+  const held = Array.from(pointers.values(), p => p.finger);
+  const finger = slots.find(slot => !held.includes(slot));
+  if (finger === undefined) return;
+  stage.setPointerCapture(e.pointerId);
   const [x, y] = coords(e);
-  post('/api/touch', {phase: 0, x, y});
+  pointers.set(e.pointerId, {finger, x, y});
+  post('/api/touch', {phase: 0, finger, x, y});
 });
-img.addEventListener('pointermove', (e) => {
-  if (pointer !== e.pointerId) return;
-  const [x, y] = coords(e);
-  post('/api/touch', {phase: 1, x, y});
+stage.addEventListener('pointermove', (e) => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  [p.x, p.y] = coords(e);
+  post('/api/touch', {phase: 1, ...p});
 });
 function endPointer(e, phase) {
-  if (pointer !== e.pointerId) return;
-  pointer = null;
-  const [x, y] = coords(e);
-  post('/api/touch', {phase, x, y});
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  pointers.delete(e.pointerId);
+  // Cancel events may have no coordinates. Keep the last real position.
+  if (phase === 2) [p.x, p.y] = coords(e);
+  post('/api/touch', {phase, ...p});
 }
-img.addEventListener('pointerup', (e) => endPointer(e, 2));
-img.addEventListener('pointercancel', (e) => endPointer(e, 3));
-img.addEventListener('lostpointercapture', (e) => endPointer(e, 3));
+stage.addEventListener('pointerup', (e) => endPointer(e, 2));
+stage.addEventListener('pointercancel', (e) => endPointer(e, 3));
+stage.addEventListener('lostpointercapture', (e) => endPointer(e, 3));
+function cancelTouches() {
+  for (const p of pointers.values()) post('/api/touch', {phase: 3, ...p});
+  pointers.clear();
+}
+window.addEventListener('blur', cancelTouches);
+window.addEventListener('pagehide', cancelTouches);
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelTouches(); });
+
+function nativeFull() { return document.fullscreenElement || document.webkitFullscreenElement; }
+function expanded(on) {
+  cancelTouches();
+  document.body.classList.toggle('expanded', on);
+  full.setAttribute('aria-pressed', String(on));
+  full.querySelector('span').textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+  full.querySelector('path').setAttribute('d', on ? 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5' : 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5');
+}
+for (const type of ['fullscreenchange', 'webkitfullscreenchange']) {
+  document.addEventListener(type, () => expanded(!!nativeFull()));
+}
+full.addEventListener('click', async () => {
+  if (nativeFull()) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  if (document.body.classList.contains('expanded')) return expanded(false);
+  // Also offer an edge-to-edge layout where the browser disallows native fullscreen.
+  expanded(true);
+  const root = document.documentElement;
+  const request = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (request) {
+    try { await request.call(root); } catch (_) { /* Keep the in-page layout. */ }
+  }
+});
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.body.classList.contains('expanded') && !nativeFull()) expanded(false);
+});
 
 function sendKey(name) { post('/api/key', {name}); }
 function homeSwipe() { post('/api/swipe', {x0: 0.5, y0: 0.995, x1: 0.5, y1: 0.4, duration: 0.25}); }
@@ -167,9 +261,11 @@ function controlCenter() { post('/api/swipe', {x0: 0.85, y0: 0.0, x1: 0.85, y1: 
 
 function showStatus(s, transport) {
   panelReady = s.connected && s.frames > 0;
+  document.body.classList.toggle('live', panelReady);
   if (panelReady) {
-    metaEl.textContent = `${transport} | ${s.width}×${s.height} | frame #${s.frames} | panel ${s.power ? 'on' : 'off'}`;
+    metaEl.textContent = `${transport} · ${s.width}×${s.height} · frame #${s.frames} · ${s.power ? 'on' : 'off'}`;
   } else {
+    pointers.clear();
     statusEl.style.display = 'flex';
     statusEl.textContent = s.connected ? 'Waiting for the first iOS frame…' : 'Waiting for the iOS display service…';
     metaEl.textContent = `${transport} | ${s.connected ? 'Panel connected' : 'Panel disconnected'}`;
@@ -177,9 +273,27 @@ function showStatus(s, transport) {
 }
 
 // A snapshot in the HTML also covers a static screen: the panel only sends changes.
-function visible() { if (panelReady) statusEl.style.display = 'none'; }
+let aspect = 0;
+function visible() {
+  const ratio = img.naturalWidth / img.naturalHeight;
+  if (ratio && ratio !== aspect) {
+    aspect = ratio;
+    document.body.style.setProperty('--ratio', ratio);
+  }
+  if (panelReady) statusEl.style.display = 'none';
+}
 if (img.naturalWidth) visible();
 img.onload = visible;
+
+// Count decoded WebSocket frames, excluding skipped frames and the HTML preview.
+let decoded = 0;
+let sampledAt = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  if (socket) fpsEl.textContent = panelReady ? Math.round(decoded * 1000 / (now - sampledAt)) : '–';
+  decoded = 0;
+  sampledAt = now;
+}, 1000);
 
 function connect() {
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -192,11 +306,24 @@ function connect() {
   let opened = false;
   let decoding = false;
   let latest = null;
+  let pingAt = null;
+  let timer;
+  function ping() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (pingAt !== null) {
+      delayEl.textContent = '–';
+      return;
+    }
+    pingAt = performance.now();
+    ws.send('ping');
+  }
   const timeout = setTimeout(() => ws.close(), 4000);
   ws.onopen = () => {
     clearTimeout(timeout);
     opened = true;
     for (const item of sendQueue.splice(0)) ws.send(JSON.stringify(item));
+    ping();
+    timer = setInterval(ping, 2000);
   };
   function ack() {
     if (ws.readyState === WebSocket.OPEN) ws.send('ack');
@@ -207,7 +334,10 @@ function connect() {
     img.onload = img.onerror = (event) => {
       URL.revokeObjectURL(url);
       if (socket !== ws) return;
-      if (event.type === 'load') visible();
+      if (event.type === 'load') {
+        ++decoded;
+        visible();
+      }
       ack();
       decoding = false;
       if (latest) {
@@ -219,7 +349,10 @@ function connect() {
     img.src = url;
   }
   ws.onmessage = ({data}) => {
-    if (typeof data === 'string') {
+    if (data === 'pong') {
+      if (pingAt !== null) delayEl.textContent = Math.round(performance.now() - pingAt);
+      pingAt = null;
+    } else if (typeof data === 'string') {
       showStatus(JSON.parse(data), 'WebSocket');
     } else if (decoding) {
       if (latest) ack(); // Superseded before decode.
@@ -230,10 +363,14 @@ function connect() {
   };
   ws.onclose = () => {
     clearTimeout(timeout);
+    clearInterval(timer);
     if (!opened) return useHTTP();
-    pointer = null;
+    pointers.clear();
     sendQueue.length = 0;
     panelReady = false;
+    document.body.classList.remove('live');
+    fpsEl.textContent = delayEl.textContent = '–';
+    metaEl.textContent = 'Not connected';
     img.dataset.frame = '0';
     statusEl.style.display = 'flex';
     statusEl.textContent = 'Reconnecting…';
@@ -243,6 +380,7 @@ function connect() {
 
 function useHTTP() {
   socket = null;
+  document.getElementById('rate').title = 'Panel frames per second (MJPEG)';
   const stream = '/stream.mjpg?browser';
   img.onload = visible;
   img.onerror = () => setTimeout(() => { img.src = stream; }, 1000);
@@ -251,13 +389,25 @@ function useHTTP() {
   pollStatus();
 }
 
+let previous;
 async function pollStatus() {
   try {
+    const start = performance.now();
     const r = await fetch('/api/status', {cache: 'no-store'});
     const s = await r.json();
+    const now = performance.now();
+    delayEl.textContent = Math.round(now - start);
+    // A native MJPEG image has no portable per-frame callback. Sample the panel.
+    fpsEl.textContent = previous && s.frames >= previous.frames
+      ? Math.round((s.frames - previous.frames) * 1000 / (now - previous.time)) : '–';
+    previous = s.frames ? {frames: s.frames, time: now} : null;
     showStatus(s, 'MJPEG');
     if (s.connected && s.frames && img.naturalWidth) visible();
   } catch (e) {
+    previous = null;
+    panelReady = false;
+    document.body.classList.remove('live');
+    fpsEl.textContent = delayEl.textContent = '–';
     statusEl.style.display = 'flex';
     statusEl.textContent = 'The viewer does not answer. Reload this page once it runs again.';
     metaEl.textContent = 'Not connected';
@@ -310,6 +460,7 @@ class PanelBridge:
         self.sock: socket.socket | None = None
         self.send_lock = threading.Lock()
         self.input_lock = threading.Lock()
+        self.contacts = {}  # panel slot -> (WebSocket owner or None for HTTP, x, y)
         self.connected = False
         self.power = True
         self.width = 0
@@ -361,6 +512,8 @@ class PanelBridge:
                     self.jpeg = None
                     self.width = self.height = 0
                     self.cond.notify_all()
+                with self.input_lock:
+                    self.contacts.clear()
                 if s is not None:
                     try:
                         s.close()
@@ -383,9 +536,30 @@ class PanelBridge:
     def _send_touch(self, phase: int, x: float, y: float, finger: int = 1) -> bool:
         return self.send_raw(struct.pack("<IIIff", TOUCH, finger, phase, float(x), float(y)))
 
-    def touch(self, phase: int, x: float, y: float, finger: int = 1) -> bool:
+    def touch(self, phase: int, x: float, y: float, finger: int = 1, owner=None) -> bool:
         with self.input_lock:
-            return self._send_touch(phase, x, y, finger)
+            contact = self.contacts.get(finger)
+            if phase == 0:
+                if contact and contact[0] is not None:
+                    return False  # A WebSocket viewer is holding this slot.
+                # An HTTP client can disappear without sending an up or cancel.
+                if contact:
+                    self._send_touch(3, contact[1], contact[2], finger)
+            elif not contact or contact[0] is not owner:
+                return False
+            sent = self._send_touch(phase, x, y, finger)
+            if sent and phase < 2:
+                self.contacts[finger] = (owner, x, y)
+            else:
+                self.contacts.pop(finger, None)
+            return sent
+
+    def cancel_touches(self, owner):
+        with self.input_lock:
+            for finger, (source, x, y) in list(self.contacts.items()):
+                if source is owner:
+                    self._send_touch(3, x, y, finger)
+                    del self.contacts[finger]
 
     def key(self, name: str) -> bool:
         if name not in KEY_CODES:
@@ -402,13 +576,14 @@ class PanelBridge:
         duration = max(0.02, min(float(duration), 5.0))
         steps = max(2, int(duration * 60))
         with self.input_lock:
-            if not self._send_touch(0, x0, y0):
+            finger = next((i for i in range(TOUCH_SLOTS) if i not in self.contacts), None)
+            if finger is None or not self._send_touch(0, x0, y0, finger):
                 return
             for i in range(1, steps + 1):
                 t = i / steps
                 time.sleep(duration / steps)
-                self._send_touch(1, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
-            self._send_touch(2, x1, y1)
+                self._send_touch(1, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, finger)
+            self._send_touch(2, x1, y1, finger)
 
 
 MAX_CONTROL_BODY = 1 << 20
@@ -481,18 +656,20 @@ def decode_control(text: str) -> dict:
     return data
 
 
-def dispatch_control(bridge, path, data):
+def dispatch_control(bridge, path, data, owner=None):
     """Both transports use the same validation and serialized panel writes."""
     if not isinstance(data, dict):
         raise InvalidControl("control body is not a JSON object")
     if path == "/api/touch":
+        finger = control_number(data, "finger", 1, 0, TOUCH_SLOTS - 1)
+        if finger != int(finger):
+            raise InvalidControl("finger must be an integer")
         phase = control_number(data, "phase", 0, 0, 3)
         if phase != int(phase):
             raise InvalidControl("touch phase must be an integer")
         x = control_number(data, "x", 0.5, 0.0, 1.0)
         y = control_number(data, "y", 0.5, 0.0, 1.0)
-        if bridge.touch(int(phase), x, y) and phase < 2:
-            return (x, y)
+        bridge.touch(int(phase), x, y, int(finger), owner)
     elif path == "/api/key":
         name = data.get("name", "")
         if not isinstance(name, str) or name not in KEY_CODES:
@@ -523,7 +700,6 @@ class WebViewer:
         self.write_lock = threading.Lock()
         self.in_flight = 0
         self.closed = False
-        self.touch = None
 
     def send(self, event):
         # Never hold the panel or parser lock while waiting on a slow download.
@@ -592,11 +768,12 @@ class WebViewer:
                             if self.in_flight:
                                 self.in_flight -= 1
                                 self.bridge.cond.notify_all()
+                    elif message == "ping":
+                        # Browser JS cannot time WebSocket protocol ping frames.
+                        self.send(events.TextMessage(data="pong"))
                     else:
                         item = decode_control(message)
-                        touch = dispatch_control(self.bridge, item.get("path"), item.get("body"))
-                        if item["path"] == "/api/touch":
-                            self.touch = touch
+                        dispatch_control(self.bridge, item.get("path"), item.get("body"), self)
                     message = ""
 
     def run(self, reader, since):
@@ -614,8 +791,7 @@ class WebViewer:
             with self.bridge.cond:
                 self.closed = True
                 self.bridge.cond.notify_all()
-            if self.touch:
-                self.bridge.touch(3, *self.touch)
+            self.bridge.cancel_touches(self)
 
 
 def make_handler(bridge: PanelBridge):

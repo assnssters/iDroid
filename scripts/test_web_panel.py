@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import queue
 import socket
+import struct
 import sys
 import threading
 import types
@@ -60,8 +61,8 @@ class ControlBody(unittest.TestCase):
         def __init__(self):
             self.calls = []
 
-        def touch(self, phase, x, y, finger=1):
-            self.calls.append(("touch", phase, x, y))
+        def touch(self, phase, x, y, finger=1, owner=None):
+            self.calls.append(("touch", phase, x, y, finger))
             return True
 
         def key(self, name):
@@ -101,7 +102,8 @@ class ControlBody(unittest.TestCase):
 
     def test_values_the_panel_cannot_use_are_refused(self):
         for body in (b'{"x": "abc"}', b'{"x": null}', b'{"phase": -1}', b'{"phase": 9}',
-                     b'{"x": 1e300}', b'{"x": NaN}', b'{"y": Infinity}'):
+                     b'{"x": 1e300}', b'{"x": NaN}', b'{"y": Infinity}', b'{"finger": true}',
+                     b'{"finger": -1}', b'{"finger": 1.2}', b'{"finger": 5}', b'{"finger": "2"}'):
             with self.subTest(body=body):
                 seen, calls = self.post("/api/touch", body)
                 self.assertEqual(seen.get("error", (None,))[0], 400)
@@ -115,7 +117,11 @@ class ControlBody(unittest.TestCase):
     def test_a_good_body_still_reaches_the_panel(self):
         seen, calls = self.post("/api/touch", b'{"phase": 0, "x": 0.25, "y": 0.5}')
         self.assertEqual(seen.get("response"), 204)
-        self.assertEqual(calls, [("touch", 0, 0.25, 0.5)])
+        self.assertEqual(calls, [("touch", 0, 0.25, 0.5, 1)])
+        for finger in range(5):
+            seen, calls = self.post("/api/touch", json.dumps({"phase": 1, "finger": finger}).encode())
+            self.assertEqual(seen.get("response"), 204)
+            self.assertEqual(calls, [("touch", 1, 0.5, 0.5, finger)])
         seen, calls = self.post("/api/key", b'{"name": "power"}')
         self.assertEqual(seen.get("response"), 204)
         self.assertEqual(calls, [("key", "power")])
@@ -211,7 +217,7 @@ class Viewer(unittest.TestCase):
 
     def test_full_video_window_allows_input_and_skips_old_frames(self):
         calls = queue.Queue()
-        self.bridge.touch = lambda *args: calls.put(args) or True
+        self.bridge._send_touch = lambda *args: calls.put(args) or True
         self.connect()
         self.assertFalse(json.loads(next(self.incoming).data)["connected"])
         for n in range(1, web_panel.WebViewer.WINDOW + 1):
@@ -224,18 +230,57 @@ class Viewer(unittest.TestCase):
             self.send(self.events.TextMessage(data=body[:12], message_finished=False))
             self.send(self.events.TextMessage(data=body[12:]))
         self.assertEqual([calls.get(timeout=2)[0] for _ in range(4)], [0, 1, 2, 0])
+        self.send(self.events.TextMessage(data="ping"))
+        self.assertEqual(next(self.incoming).data, "pong")
         self.publish(99)
         self.send(self.events.TextMessage(data="ack"))
         self.assertEqual(json.loads(next(self.incoming).data)["frames"], 99)
         self.assertEqual(next(self.incoming).data, b"jpeg-99")
         self.sock.close()
-        self.assertEqual(calls.get(timeout=2), (3, 0.5, 0.5))
+        self.assertEqual(calls.get(timeout=2), (3, 0.5, 0.5, 1))
+
+    def test_multitouch_reuses_slots_and_cancels_only_held_contacts(self):
+        records = queue.Queue()
+        self.bridge.send_raw = lambda data: records.put(struct.unpack("<IIIff", data)) or True
+        self.connect()
+        next(self.incoming)
+        for finger, phase, x in ([(n, 0, n / 8) for n in range(5)] +
+                                 [(3, 1, 0.75), (0, 2, 0.25), (0, 0, 1), (2, 3, 0.5)]):
+            msg = {"path": "/api/touch", "body": {"finger": finger, "phase": phase, "x": x}}
+            self.send(self.events.TextMessage(data=json.dumps(msg)))
+            self.assertEqual(records.get(timeout=2), (web_panel.TOUCH, finger, phase, x, 0.5))
+        self.sock.close()
+        self.assertCountEqual([records.get(timeout=2) for _ in range(4)], [
+            (web_panel.TOUCH, finger, 3, x, 0.5) for finger, x in [(0, 1), (1, 0.125), (3, 0.75), (4, 0.5)]
+        ])
+
+    def test_a_second_viewer_and_swipe_cannot_end_another_viewers_contact(self):
+        calls = []
+        self.bridge._send_touch = lambda *args: calls.append(args) or True
+        one, two = object(), object()
+        self.assertTrue(self.bridge.touch(0, 0.1, 0.2, 0, one))
+        self.assertFalse(self.bridge.touch(0, 0.3, 0.4, 0, two))
+        self.assertFalse(self.bridge.touch(2, 0.3, 0.4, 0, two))
+        self.bridge.cancel_touches(two)
+        self.bridge.swipe(0.5, 1, 0.5, 0.4, 0.02)
+        self.assertTrue(all(c[-1] == 1 for c in calls[1:]))
+        self.bridge.cancel_touches(one)
+        self.assertEqual(calls[-1], (3, 0.1, 0.2, 0))
+        self.assertEqual(self.bridge.contacts, {})
+
+    def test_new_http_gesture_replaces_abandoned_contact(self):
+        calls = []
+        self.bridge._send_touch = lambda *args: calls.append(args) or True
+        for phase in (0, 1, 0, 2):
+            web_panel.dispatch_control(self.bridge, '/api/touch', {'phase': phase, 'finger': 4})
+        self.assertEqual([(p, f) for p, _, _, f in calls], [(0, 4), (1, 4), (3, 4), (0, 4), (2, 4)])
 
     def test_invalid_messages_never_reach_the_panel(self):
         calls = []
         self.bridge.touch = lambda *args: calls.append(args)
         for text, code in [('null', 1008), ('{"path":"/api/touch","body":{"x":2}}', 1008),
-                           ('{"path":"/api/unknown","body":{}}', 1008), ('a' * 4097, 1009)]:
+                            ('{"path":"/api/touch","body":{"finger":5}}', 1008),
+                            ('{"path":"/api/unknown","body":{}}', 1008), ('a' * 4097, 1009)]:
             with self.subTest(code=code):
                 self.connect()
                 next(self.incoming)  # initial status
