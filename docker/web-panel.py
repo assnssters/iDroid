@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import queue
 import socket
 import struct
 import threading
@@ -167,8 +168,15 @@ async function flushQueue() {
   }
 }
 
+function controlsReady() {
+  return socket === null || (socket && socket.readyState === WebSocket.OPEN);
+}
+
 function post(path, body) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
+  // A snapshot can be visible before controls are ready. Do not replay a gesture
+  // after upgrading: the guest would receive a hold or swipe all at once.
+  if (!controlsReady()) return;
+  if (socket) {
     // Preserve gesture boundaries even when the uplink is congested.
     if (body.phase === 1 && socket.bufferedAmount > 4096) return;
     socket.send(JSON.stringify({path, body}));
@@ -184,7 +192,7 @@ function post(path, body) {
     }
   }
   sendQueue.push({path, body});
-  if (!socket) flushQueue();
+  flushQueue();
 }
 
 // Keep native selection, the image menu and browser zoom out of guest gestures.
@@ -193,7 +201,7 @@ for (const type of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', '
 }
 stage.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (e.button !== 0 || !panelReady || pointers.has(e.pointerId)) return;
+  if (e.button !== 0 || !panelReady || !controlsReady() || pointers.has(e.pointerId)) return;
   const held = Array.from(pointers.values(), p => p.finger);
   const finger = slots.find(slot => !held.includes(slot));
   if (finger === undefined) return;
@@ -326,7 +334,6 @@ function connect() {
   ws.onopen = () => {
     clearTimeout(timeout);
     opened = true;
-    for (const item of sendQueue.splice(0)) ws.send(JSON.stringify(item));
     ping();
     timer = setInterval(ping, 2000);
   };
@@ -390,7 +397,6 @@ function useHTTP() {
   img.onload = visible;
   img.onerror = () => setTimeout(() => { img.src = stream; }, 1000);
   img.src = stream;
-  flushQueue();
   pollStatus();
 }
 
@@ -696,6 +702,7 @@ class WebViewer:
     # One outstanding JPEG would cap a 200 ms link at five frames per second.
     # Bound each browser independently and skip to the latest frame on each ack.
     WINDOW = 3
+    MAX_PENDING_CONTROLS = 128
 
     def __init__(self, bridge, ws, connection):
         self.bridge = bridge
@@ -704,7 +711,8 @@ class WebViewer:
         self.protocol_lock = threading.Lock()
         self.write_lock = threading.Lock()
         self.in_flight = 0
-        self.closed = False
+        self.closed = threading.Event()
+        self.controls = queue.Queue(maxsize=self.MAX_PENDING_CONTROLS)
 
     def send(self, event):
         # Never hold the panel or parser lock while waiting on a slow download.
@@ -713,19 +721,25 @@ class WebViewer:
                 data = self.ws.send(event)
             self.connection.sendall(data)
 
+    def shutdown(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def stream(self, last):
         bridge = self.bridge
         state = None
 
         def changed():
-            return (self.closed or state != (bridge.connected, bridge.power, bridge.jpeg is not None)
+            return (self.closed.is_set() or state != (bridge.connected, bridge.power, bridge.jpeg is not None)
                     or (bridge.jpeg and last != bridge.frames and self.in_flight < self.WINDOW))
 
         try:
             while True:
                 with bridge.cond:
                     ready = bridge.cond.wait_for(changed, timeout=15)
-                    if self.closed:
+                    if self.closed.is_set():
                         return
                     state = (bridge.connected, bridge.power, bridge.jpeg is not None)
                     status = bridge.status()
@@ -741,10 +755,25 @@ class WebViewer:
                 if jpg:
                     self.send(events.BytesMessage(data=jpg))
         except (OSError, LocalProtocolError):
+            self.shutdown()
+
+    def run_controls(self):
+        # Swipes and keys can take several frame intervals. Keep their order
+        # without holding up the reader that receives frame acknowledgements.
+        try:
+            while True:
+                item = self.controls.get()
+                if self.closed.is_set():
+                    return
+                dispatch_control(self.bridge, item.get("path"), item.get("body"), self)
+        except (InvalidControl, KeyError):
             try:
-                self.connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
+                self.send(events.CloseConnection(code=1008, reason="Invalid control"))
+            except (OSError, LocalProtocolError):
                 pass
+            self.shutdown()
+        finally:
+            self.bridge.cancel_touches(self)
 
     def receive(self, reader):
         message = ""
@@ -778,25 +807,36 @@ class WebViewer:
                         self.send(events.TextMessage(data="pong"))
                     else:
                         item = decode_control(message)
-                        dispatch_control(self.bridge, item.get("path"), item.get("body"), self)
+                        try:
+                            self.controls.put_nowait(item)
+                        except queue.Full:
+                            self.send(events.CloseConnection(code=1013, reason="Too many pending controls"))
+                            return
                     message = ""
 
     def run(self, reader, since):
         self.connection.settimeout(45)
         writer = threading.Thread(target=self.stream, args=(since,), daemon=True)
+        worker = threading.Thread(target=self.run_controls, daemon=True)
         writer.start()
+        worker.start()
         try:
             try:
                 self.receive(reader)
-            except (InvalidControl, KeyError):
+            except InvalidControl:
                 self.send(events.CloseConnection(code=1008, reason="Invalid control"))
         except (OSError, LocalProtocolError, RemoteProtocolError):
             pass  # The browser closed the page or the tunnel dropped.
         finally:
             with self.bridge.cond:
-                self.closed = True
+                self.closed.set()
                 self.bridge.cond.notify_all()
-            self.bridge.cancel_touches(self)
+            # Wake an idle worker. A full queue already has an item to wake it;
+            # in either case the worker drops pending input and cancels its contacts.
+            try:
+                self.controls.put_nowait(None)
+            except queue.Full:
+                pass
 
 
 def make_handler(bridge: PanelBridge):

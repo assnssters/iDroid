@@ -239,6 +239,52 @@ class Viewer(unittest.TestCase):
         self.sock.close()
         self.assertEqual(calls.get(timeout=2), (3, 0.5, 0.5, 1))
 
+    def test_swipe_keeps_acks_and_pings_flowing_without_reordering_input(self):
+        started, finish = threading.Event(), threading.Event()
+        self.addCleanup(finish.set)
+        calls = queue.Queue()
+
+        def swipe(*args):
+            started.set()
+            finish.wait(timeout=5)
+            calls.put('swipe')
+
+        self.bridge.swipe = swipe
+        self.bridge.key = calls.put
+        self.connect()
+        next(self.incoming)  # initial status
+        self.send(self.events.TextMessage(data='{"path":"/api/swipe","body":{}}'))
+        self.assertTrue(started.wait(timeout=2))
+        self.send(self.events.TextMessage(data='{"path":"/api/key","body":{"name":"power"}}'))
+        for n in range(1, web_panel.WebViewer.WINDOW + 3):
+            self.publish(n)
+            self.assertEqual(json.loads(next(self.incoming).data)["frames"], n)
+            self.assertEqual(next(self.incoming).data, f"jpeg-{n}".encode())
+            self.send(self.events.TextMessage(data="ack"))
+        self.send(self.events.TextMessage(data="ping"))
+        self.assertEqual(next(self.incoming).data, "pong")
+        self.assertTrue(calls.empty())
+        finish.set()
+        self.assertEqual([calls.get(timeout=2) for _ in range(2)], ['swipe', 'power'])
+
+    def test_disconnect_only_cancels_that_websockets_contacts(self):
+        calls = queue.Queue()
+        self.bridge._send_touch = lambda *args: calls.put(args) or True
+        self.connect()
+        next(self.incoming)
+        old = self.sock
+        self.send(self.events.TextMessage(data='{"path":"/api/touch","body":{"finger":0}}'))
+        self.assertEqual(calls.get(timeout=2), (0, 0.5, 0.5, 0))
+        self.connect()
+        next(self.incoming)
+        self.send(self.events.TextMessage(data='{"path":"/api/touch","body":{"finger":0}}'))
+        self.send(self.events.TextMessage(data='{"path":"/api/touch","body":{"finger":1}}'))
+        self.assertEqual(calls.get(timeout=2), (0, 0.5, 0.5, 1))
+        old.close()
+        self.assertEqual(calls.get(timeout=2), (3, 0.5, 0.5, 0))
+        self.send(self.events.TextMessage(data='{"path":"/api/touch","body":{"finger":1,"phase":2}}'))
+        self.assertEqual(calls.get(timeout=2), (2, 0.5, 0.5, 1))
+
     def test_multitouch_reuses_slots_and_cancels_only_held_contacts(self):
         records = queue.Queue()
         self.bridge.send_raw = lambda data: records.put(struct.unpack("<IIIff", data)) or True

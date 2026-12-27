@@ -182,9 +182,10 @@ order without waiting for a reply after each event. At a round-trip time (RTT) o
 200 ms, waiting for each reply would limit input to five updates per second.
 
 The viewer maps up to five simultaneous pointers to the panel's finger slots (0–4).
-The screen accepts a long press as guest input. **Fullscreen** hides the controls;
-where the browser does not support the Fullscreen API it expands the view within
-the current tab. Use **Exit fullscreen** to bring the controls back.
+Controls become active once a transport is ready, and long presses on the screen
+go to the guest. **Fullscreen** hides the toolbar and keeps the stats visible.
+If native fullscreen is unavailable, the viewer expands inside the browser tab.
+Use **Exit fullscreen** to restore the toolbar.
 
 The small readout above the screen shows decoded frames per second and the time
 for a ping to travel to the viewer and back. A stationary screen can show 0 FPS:
