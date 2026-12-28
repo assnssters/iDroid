@@ -104,7 +104,13 @@
 
 #include "control_wait.hpp"
 #include "display_events.hpp"
+#ifdef __ANDROID__
 #include "display_out.hpp"
+#else
+// Linux uses the panel link's copied frames (docs/contracts/gpu.md, G5).
+// There is no native window or display relay on this host.
+class DisplayOut;
+#endif
 #include "frame_hint.hpp"
 #include "frame_trace.hpp"
 #include "gpu_perf.hpp"
@@ -444,6 +450,7 @@ class Host {
   void set_present_drawn_ms(int ms) { present_drawn_ms_ = ms; }
 
   bool start(DisplayOut* display, uint64_t surface_ram_bytes) {
+#ifdef __ANDROID__
     display_out_ = display;
     if (display_out_) {
       display_out_->set_release_callback(
@@ -460,6 +467,7 @@ class Host {
           },
           this);
     }
+#endif
     RvgMemoryRange ram_range = {};
     RvgMemoryMap ram_map = {&ram_range, 1};
     if (surface_ram_bytes) {
@@ -498,6 +506,7 @@ class Host {
       config.pool_physical_address = std::max(kPoolPhysBaseMin, after_ram);
       config.pool_physical_length = kPoolPhysLen;
     }
+#ifdef __ANDROID__
     // The display's window, the image reader's: the library draws what is presented into it.
     RvgWindowConfig window = {};
     window.struct_size = sizeof window;
@@ -509,6 +518,7 @@ class Host {
       rvg_android_set_ahb_sink(&ahb_sink);
       config.window = &window;
     }
+#endif
     if (ram_size_) config.memory_map = &ram_map;
     RvgStatus status = rvg_graphics_device_create(&config, &device_);
     if (status != RVG_OK || !device_) {
@@ -784,9 +794,11 @@ class Host {
               },
               [&] {
                 if (g_verbose) copied_at = trace_now_ms();
+#ifdef __ANDROID__
                 if (display_out_ && display_event_ready(rq.in[6]) &&
                     display_out_->defer_release(rq.in[2], rq.in[6], rq.in[7]))
                   return true;
+#endif
                 return display_signal(rq.in[6], rq.in[7]) == kIOReturnSuccess;
               });
           // A declined picture whose render's wait failed is the failed wait it was before the
@@ -820,6 +832,7 @@ class Host {
           break;
         }
         case gpulink::kShown: {
+#ifdef __ANDROID__
           if (!display_out_) {
             rp.result = kIOReturnUnsupported;
             break;
@@ -838,6 +851,9 @@ class Host {
             if (stride >= 4) rp.out[4 + stride * k] = shown[k].budget;
             if (stride == 5) rp.out[5 + stride * k] = shown[k].delivery;
           }
+#else
+          rp.result = kIOReturnUnsupported;
+#endif
           break;
         }
         case gpulink::kSurfaceRam:
@@ -3015,7 +3031,9 @@ class Host {
 
   // No process holds the port: its name goes, and the display's event of it.
   void event_unname(uint64_t name) {
+#ifdef __ANDROID__
     if (display_out_) display_out_->begin_unname(name);
+#endif
     EventPort e;
     bool found = false;
     {
@@ -3029,7 +3047,9 @@ class Host {
         events_changed_.notify_all();
       }
     }
+#ifdef __ANDROID__
     if (display_out_) display_out_->end_unname(name);
+#endif
     if (!found) return;
     if (!e.display_obj && !e.exported && !e.exporting) return;
     // Invalidate the host port and wake its waiters before waiting for an
@@ -4540,6 +4560,9 @@ class Host {
                   uint64_t epoch, uint32_t swap, uint64_t not_before_ns, FrameTrace* frame = nullptr,
                   int render_ms = 0, const RgfxPresentSurfaceWait* signal = nullptr) {
     *copied = 0;
+#ifndef __ANDROID__
+    return kIOReturnUnsupported;
+#else
     if (!display_out_) return kIOReturnUnsupported;
     if (surface == 0) {
       // A replacement connection may hide while an older swap waits on its producer.
@@ -4622,6 +4645,7 @@ class Host {
     if (actual_ns && period_ns && g_frame_hint)
       frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0);
     return kIOReturnSuccess;
+#endif
   }
 
   // The display shows no surface, where it showed one. `why` for the log, null for none.
@@ -5031,10 +5055,14 @@ class Host {
   uint64_t surface_locks_ = 0, surface_downloads_ = 0, surface_unheld_releases_ = 0, surface_idle_hits_ = 0;
   uint32_t surfaces_refused_ = 0, surface_downloads_refused_ = 0, surface_waits_out_ = 0;
 
+#ifdef __ANDROID__
   DisplayOut* display_out_ = nullptr;  // --display: where presented surfaces go
+#endif
   static constexpr uint32_t kPresentCopied = 0x49444350;  // IDCP, CompleteAnswer::android_copy_notice
   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
+#ifdef __ANDROID__
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
+#endif
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
   FrameHint frame_hint_{say, g_guest_work_hint};
@@ -5388,10 +5416,18 @@ int main(int argc, char** argv) {
   threads::install();
   start_binder_pool();
   static Host host;
-  static DisplayOut display(say);
   host.set_present_drawn_ms(present_wait_ms);
+#ifdef __ANDROID__
+  static DisplayOut display(say);
   if (relay && !display.start(mode_width, mode_height, relay)) relay = nullptr;
   if (!host.start(relay ? &display : nullptr, surface_ram_mib << 20)) return 1;
+#else
+  if (relay) {
+    say("--display requires the Android presenter; use the panel link on Linux");
+    return 2;
+  }
+  if (!host.start(nullptr, surface_ram_mib << 20)) return 1;
+#endif
   started.store(true);
   std::thread([dump_set] {
     for (int sig;;)
