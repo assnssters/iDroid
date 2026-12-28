@@ -25,6 +25,7 @@ services:
       # - ./build/guest-dns/idroid-dns:/opt/idroid/guest/idroid-dns:ro
       # - ./build/guest-audio/iDroidAudio.driver:/opt/idroid/guest/iDroidAudio.driver:ro
       # - ./build/guest-installer/idroid-installd:/opt/idroid/guest/idroid-installd:ro
+      # - ./build/guest-installer/share/Payload/Install.app:/opt/idroid/guest/Install.app:ro
 
 volumes:
   idroid-data:

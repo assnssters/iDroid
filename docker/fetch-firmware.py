@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Downloads only the required IPSW members from Apple's CDN using HTTP Range requests.
+"""Fetch required IPSW members or the Apple TV OTA using HTTP Range requests.
 
 Mirrors FirmwareDownload.java / Device.java so fwprep install can unpack the rootfs
 inside a headless Linux Docker container without downloading unneeded IPSW payloads.
@@ -72,6 +72,27 @@ DEVICES = {
             "Firmware/all_flash/DeviceTree.n207sap.im4p": 39628,
             "141-08453-168.dmg.aea": 5033164800,
         },
+    },
+    "HomeAccessory17,1": {
+        "name": "HomeView Software 27.3 / 24V669",
+        "url": (
+            "https://updates.cdn-apple.com/2026FallFCS/"
+            "3f1c29a3-3ef4-4b35-b4fd-c3db59a4fe11/"
+            "HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw"
+        ),
+        "members": {
+            "Firmware/all_flash/DeviceTree.j490ap.im4p": 48783,
+            "141-74088-081.dmg.aea": 7449083904,
+        },
+    },
+    "AppleTV14,1": {
+        "name": "Apple TV 4K (tvOS 27.3 / 24K312)",
+        "url": (
+            "https://updates.cdn-apple.com/2026FallFCS/"
+            "a93d10cd-4d00-446a-9de2-b795e2d4c68e/com_apple_MobileAsset_SoftwareUpdate/"
+            "e5684ea174d0f327dbd3b8ecb297520eb0aa24f6d6d0a79facce1273800e80b3.aea"
+        ),
+        "ota_size": 4966055936,
     },
 }
 
@@ -204,6 +225,15 @@ def parse_zip_plan(url: str, expected_members: dict[str, int]) -> list[dict]:
     return plan
 
 
+def download_plan(dev: dict) -> list[dict]:
+    if "ota_size" not in dev:
+        return parse_zip_plan(dev["url"], dev["members"])
+    # FirmwareDownload.java: the Apple TV ships as a single AEA archive. It
+    # has no ZIP CRC; fwprep verifies the archive while unpacking it.
+    size = dev["ota_size"]
+    return [dict(basename=os.path.basename(dev["url"]), data=0, usize=size, csize=size, method=0, crc=None)]
+
+
 def file_crc32(path: str) -> int:
     crc = 0
     with open(path, "rb") as f:
@@ -284,8 +314,14 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
             print(f"[fetch] {m['basename']}: interrupted ({e}), retrying in {wait}s...", flush=True)
             time.sleep(wait)
 
-    print(f"[fetch] verifying CRC32 of {m['basename']}...", flush=True)
-    if m["method"] == 8:
+    if m["crc"] is None:
+        with open(part, "rb") as f:
+            header = f.read(4)
+        if header != b"AEA1":
+            os.remove(part)
+            raise RuntimeError(f"{m['basename']}: expected an Apple Encrypted Archive")
+        os.replace(part, whole)
+    elif m["method"] == 8:
         with open(part, "rb") as f:
             raw = f.read()
         try:
@@ -306,6 +342,7 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
             os.replace(inflated, whole)
         os.remove(part)
     else:
+        print(f"[fetch] verifying CRC32 of {m['basename']}...", flush=True)
         got_crc = file_crc32(part)
         if got_crc != m["crc"]:
             os.remove(part)
@@ -315,7 +352,7 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Fetch iDroid IPSW firmware members via HTTP Range.")
+    ap = argparse.ArgumentParser(description="Fetch iDroid firmware via HTTP Range.")
     ap.add_argument("--device", default="iPhone14,7", choices=sorted(DEVICES))
     ap.add_argument("--out", required=True, help="Destination directory for firmware files")
     args = ap.parse_args()
@@ -323,7 +360,7 @@ def main() -> int:
     dev = DEVICES[args.device]
     os.makedirs(args.out, exist_ok=True)
     print(f"[fetch] planning firmware download for {dev['name']}...", flush=True)
-    plan = parse_zip_plan(dev["url"], dev["members"])
+    plan = download_plan(dev)
     for m in plan:
         fetch_member(dev["url"], args.out, m)
     print("[fetch] all firmware members ready.", flush=True)

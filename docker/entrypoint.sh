@@ -24,16 +24,35 @@ if [ ! -f "$ROOT_DIR/.system-volume" ] || [ ! -f "$ROOT_DIR/private/var/.data-vo
     fwprep install -local-ipsw -firmware "$FW_DIR" -root "$ROOT_DIR" -ikernel /usr/local/bin/ikernel -device "$DEVICE" "${KEEP_FLAG[@]}" < "$LOCAL_IPSW"
   else
     python3 /opt/idroid/docker/fetch-firmware.py --device "$DEVICE" --out "$FW_DIR"
-    echo "[idroid] preparing iOS rootfs with fwprep install..."
+    echo "[idroid] preparing $DEVICE rootfs with fwprep install..."
     fwprep install -firmware "$FW_DIR" -root "$ROOT_DIR" -ikernel /usr/local/bin/ikernel -device "$DEVICE" "${KEEP_FLAG[@]}"
   fi
 fi
 
 # Install optional guest components if mounted under /opt/idroid/guest
 REFRESH_JOBS=0
+case "$DEVICE" in
+  AppleTV14,1|HomeAccessory17,1) TVOS=1 ;;
+  *) TVOS=0 ;;
+esac
+if [ -d /opt/idroid/guest/reims-graphics.bundle ]; then
+  # fwprep replaces the system volume on first install. Stage the matching
+  # guest driver here, before launchd connects to the host via --gpu.
+  extensions="$ROOT_DIR/System/Library/Extensions"
+  mkdir -p "$extensions"
+  if [ "$TVOS" = 1 ]; then
+    fwprep tv-graphics /opt/idroid/guest/reims-graphics.bundle "$extensions/reims-graphics.bundle"
+  else
+    cp -a /opt/idroid/guest/reims-graphics.bundle "$extensions/"
+  fi
+fi
 if [ -f /opt/idroid/guest/idroid-dns ]; then
   mkdir -p "$ROOT_DIR/usr/libexec"
-  cp -f /opt/idroid/guest/idroid-dns "$ROOT_DIR/usr/libexec/idroid-dns"
+  if [ "$TVOS" = 1 ]; then
+    fwprep tv-binary /opt/idroid/guest/idroid-dns "$ROOT_DIR/usr/libexec/idroid-dns"
+  else
+    cp -f /opt/idroid/guest/idroid-dns "$ROOT_DIR/usr/libexec/idroid-dns"
+  fi
   chmod 755 "$ROOT_DIR/usr/libexec/idroid-dns"
   REFRESH_JOBS=1
 fi
@@ -43,6 +62,31 @@ if [ -f /opt/idroid/guest/idroid-installd ]; then
   cp -f /opt/idroid/guest/idroid-installd "$ROOT_DIR/usr/libexec/idroid-installd"
   chmod 755 "$ROOT_DIR/usr/libexec/idroid-installd"
   REFRESH_JOBS=1
+fi
+
+# Match Installer.installHelper: idroid-installd scans the inbox on its first
+# start and registers the signed iDroid assistant as an ordinary user app.
+# Publish only a complete payload, and respect removal on subsequent boots.
+assistant=/opt/idroid/guest/Install.app
+if [[ "$DEVICE" == iPhone14,7 && -d "$assistant" ]]; then
+  var="$ROOT_DIR/private/var"
+  inbox="$var/mobile/Media/iDroidInbox"
+  if [[ ! -x "$ROOT_DIR/usr/libexec/idroid-installd" && -z ${IDROID_PACKAGE_ROOT:-} ]]; then
+    echo '[idroid] Install.app requires idroid-installd' >&2
+    exit 1
+  fi
+  mkdir -p "$inbox" "$var/mobile/Media/iDroidShare" "$var/idroid/install-jobs"
+  if [[ ! -e "$var/idroid/assistant-queued" && ! -e "$inbox/iDroid" ]]; then
+    test -x "$assistant/Install"
+    test -s "$assistant/Info.plist"
+    stage=$(mktemp -d "$inbox/.assistant.XXXXXXXX")
+    mkdir "$stage/Payload"
+    cp -a "$assistant" "$stage/Payload/Install.app"
+    mv -T "$stage" "$inbox/iDroid"
+    touch "$var/idroid/assistant-queued"
+    echo '[idroid] queued the iDroid assistant for installation'
+  fi
+  python3 -I /opt/idroid/docker/guest-share.py "$DATA" &
 fi
 
 if [ -f /opt/idroid/guest/iDroidAudio.driver/iDroidAudio ] && [ -f /opt/idroid/guest/iDroidAudio.driver/Info.plist ]; then
@@ -70,7 +114,7 @@ if [[ -n ${IDROID_PACKAGE_ROOT:-} ]]; then
   fi
   fwprep job -root "$ROOT_DIR" -packages
 elif [ "$REFRESH_JOBS" = "1" ]; then
-  fwprep job -root "$ROOT_DIR" >/dev/null || true
+  fwprep job -root "$ROOT_DIR" >/dev/null
 fi
 
 if [ "$WEB_PORT" != "0" ]; then

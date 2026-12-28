@@ -32,6 +32,37 @@ class ShortBodyResponse:
 
 
 class FetchFirmwareTest(unittest.TestCase):
+    def test_only_apple_tv_uses_a_whole_ota(self):
+        for device in ('iPhone14,7', 'iPad14,1', 'MacBookAir10,1', 'Watch7,1', 'HomeAccessory17,1'):
+            dev = fetch_firmware.DEVICES[device]
+            with self.subTest(device=device), patch.object(fetch_firmware, 'parse_zip_plan') as plan:
+                self.assertTrue(dev['url'].endswith('.ipsw'))
+                fetch_firmware.download_plan(dev)
+                plan.assert_called_once_with(dev['url'], dev['members'])
+        tv = fetch_firmware.DEVICES['AppleTV14,1']
+        ota, = fetch_firmware.download_plan(tv)
+        self.assertEqual(ota, dict(basename=Path(tv['url']).name, data=0, method=0, crc=None,
+                                   usize=4966055936, csize=4966055936))
+
+    def test_ota_resumes_at_its_file_offset_and_checks_the_header(self):
+        url = 'https://example.invalid/tv.aea'
+        member, = fetch_firmware.download_plan({'url': url, 'ota_size': 8})
+        with tempfile.TemporaryDirectory() as out:
+            part, whole = Path(out) / 'tv.aea.part', Path(out) / 'tv.aea'
+            part.write_bytes(b'not AEA1')
+            with self.assertRaisesRegex(RuntimeError, 'Apple Encrypted Archive'):
+                fetch_firmware.fetch_member(url, out, member)
+            self.assertFalse(part.exists() or whole.exists())
+            part.write_bytes(b'AEA1')
+            response = io.BytesIO(b'test')
+            response.status = 206
+            response.headers = {'Content-Range': 'bytes 4-7/8'}
+            with patch.object(fetch_firmware.urllib.request, 'urlopen', return_value=response) as get:
+                fetch_firmware.fetch_member(url, out, member)
+            self.assertEqual(get.call_args.args[0].get_header('Range'), 'bytes=4-7')
+            self.assertEqual(whole.read_bytes(), b'AEA1test')
+            self.assertFalse(part.exists())
+
     @staticmethod
     def deflated_member():
         data = b"test member"
