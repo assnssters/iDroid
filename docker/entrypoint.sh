@@ -14,6 +14,11 @@ mkdir -p "$FW_DIR"
 
 if [ ! -f "$ROOT_DIR/.system-volume" ] || [ ! -f "$ROOT_DIR/private/var/.data-volume" ]; then
   echo "[idroid] rootfs not initialized in $ROOT_DIR (device=$DEVICE)"
+  watch_sync="$ROOT_DIR/private/var/mobile/Library/Preferences/com.apple.pairedsync.plist"
+  standalone_watch=0
+  if [[ "$DEVICE" == Watch7,1 && ! -e "$ROOT_DIR/private/var/.data-volume" && ! -e "$watch_sync" && ! -L "$watch_sync" ]]; then
+    standalone_watch=1
+  fi
   LOCAL_IPSW="$(find "$FW_DIR" -maxdepth 1 -name '*.ipsw' | head -n 1 || true)"
   KEEP_FLAG=()
   if [ "${IDROID_KEEP_FIRMWARE:-0}" = "1" ]; then
@@ -26,6 +31,12 @@ if [ ! -f "$ROOT_DIR/.system-volume" ] || [ ! -f "$ROOT_DIR/private/var/.data-vo
     python3 /opt/idroid/docker/fetch-firmware.py --device "$DEVICE" --out "$FW_DIR"
     echo "[idroid] preparing $DEVICE rootfs with fwprep install..."
     fwprep install -firmware "$FW_DIR" -root "$ROOT_DIR" -ikernel /usr/local/bin/ikernel -device "$DEVICE" "${KEEP_FLAG[@]}"
+  fi
+  # fwprep seeds a completed phone restore for Timers. On 24S118 that starts a
+  # navigation tutorial whose side-button step never completes on this host.
+  # A fresh standalone watch goes straight to the face without the seed.
+  if [[ "$standalone_watch" == 1 && -f "$watch_sync" ]]; then
+    mv -n "$watch_sync" "$DATA/watch-restore.plist"
   fi
 fi
 
