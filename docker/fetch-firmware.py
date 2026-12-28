@@ -7,12 +7,14 @@ inside a headless Linux Docker container without downloading unneeded IPSW paylo
 """
 
 import argparse
+import http.client
 import os
 import re
 import struct
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zlib
 
@@ -21,6 +23,7 @@ CONTENT_RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 DEVICES = {
     "iPhone14,7": {
         "name": "iPhone 14 (iOS 27.2.1 / 24B156)",
+        "ipsw_size": 11435790353,
         "url": (
             "https://updates.cdn-apple.com/2026FallFCS/"
             "c88fcdd7-5c0b-4f57-81f3-42fc081327fc/"
@@ -35,6 +38,7 @@ DEVICES = {
     },
     "iPad14,1": {
         "name": "iPad mini (6th generation, iPadOS 27.2.1 / 24B156)",
+        "ipsw_size": 11076975641,
         "url": (
             "https://updates.cdn-apple.com/2026FallFCS/"
             "3817acb0-03ca-45b0-9e74-e37622c5d7a6/"
@@ -49,6 +53,7 @@ DEVICES = {
     },
     "MacBookAir10,1": {
         "name": "MacBook Air (M1, macOS 27.2.1 / 26B131)",
+        "ipsw_size": 25595954706,
         "url": (
             "https://updates.cdn-apple.com/2026FallFCS/"
             "c202a724-db7e-4d56-917b-110aa0226507/"
@@ -63,6 +68,7 @@ DEVICES = {
     },
     "Watch7,1": {
         "name": "Apple Watch Series 9 (watchOS 27.2 / 24S118)",
+        "ipsw_size": 5578255034,
         "url": (
             "https://updates.cdn-apple.com/2026FallFCS/fullrestores/142-48899/"
             "8300757E-0764-4393-ACB8-F3B486BF7D19/"
@@ -75,6 +81,7 @@ DEVICES = {
     },
     "HomeAccessory17,1": {
         "name": "HomeView Software 27.3 / 24V669",
+        "ipsw_size": 8534079936,
         "url": (
             "https://updates.cdn-apple.com/2026FallFCS/"
             "3f1c29a3-3ef4-4b35-b4fd-c3db59a4fe11/"
@@ -111,45 +118,36 @@ def parse_content_range(resp) -> tuple[int, int, int | None]:
     return r_start, r_end, r_total
 
 
-def http_range(url: str, start: int, end: int | None = None, tail: int | None = None) -> bytes:
-    if tail is not None:
-        hdr = f"bytes=-{tail}"
-        max_bytes = tail
-    elif end is not None:
-        if end < start:
-            raise ValueError(f"invalid range {start}-{end}")
-        hdr = f"bytes={start}-{end}"
-        max_bytes = end - start + 1
-    else:
-        raise ValueError("either end or tail must be specified for bounded metadata range read")
-
-    req = urllib.request.Request(url, headers={"Range": hdr, "User-Agent": "iDroid-docker/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        r_start, r_end, r_total = parse_content_range(resp)
-        r_len = r_end - r_start + 1
-        if tail is not None:
-            if r_len > tail or (r_total is not None and r_end != r_total - 1):
-                raise RuntimeError(
-                    f"unexpected tail Content-Range bytes {r_start}-{r_end}/{r_total} for tail={tail}"
-                )
-        else:
-            if r_start != start or r_end != end:
-                raise RuntimeError(
-                    f"unexpected Content-Range bytes {r_start}-{r_end}/{r_total} (wanted {start}-{end})"
-                )
-        buf = bytearray()
-        while len(buf) < r_len:
-            chunk = resp.read(min(65536, r_len - len(buf)))
-            if not chunk:
-                break
-            buf += chunk
-        if len(buf) != r_len or len(buf) > max_bytes:
-            raise RuntimeError(f"short/unexpected range body: got {len(buf)} bytes, expected {r_len}")
-        return bytes(buf)
+def http_range(url: str, start: int, end: int, size: int) -> bytes:
+    if not 0 <= start <= end < size:
+        raise ValueError(f"invalid metadata range {start}-{end}/{size}")
+    req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}", "User-Agent": "iDroid-docker/1.0"})
+    length = end - start + 1
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                first, last, total = parse_content_range(resp)
+                if (first, last) != (start, end) or total not in (None, size):
+                    raise RuntimeError(
+                        f"unexpected Content-Range bytes {first}-{last}/{total} (wanted {start}-{end}/{size})"
+                    )
+                data = resp.read(length)
+                if len(data) != length:
+                    raise OSError(f"short range body: got {len(data)} bytes, expected {length}")
+                return data
+        except (OSError, http.client.IncompleteRead) as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            if attempt == 3:
+                raise
+            print(f"[fetch] metadata interrupted ({e}), retrying...", flush=True)
+            time.sleep(2 ** attempt)
 
 
-def parse_zip_plan(url: str, expected_members: dict[str, int]) -> list[dict]:
-    tail = http_range(url, 0, tail=65536)
+def parse_zip_plan(url: str, expected_members: dict[str, int], size: int) -> list[dict]:
+    # Match FirmwareDownload.java: some CDN edges reject bytes=-65536 with
+    # HTTP 501. Device.java already pins the exact length of each IPSW.
+    tail = http_range(url, max(0, size - 65536), size - 1, size)
     eocd = tail.rfind(b"PK\x05\x06")
     if eocd < 0 or eocd + 22 > len(tail):
         raise RuntimeError("not a zip archive (EOCD not found)")
@@ -160,14 +158,14 @@ def parse_zip_plan(url: str, expected_members: dict[str, int]) -> list[dict]:
         if loc < 0 or tail[loc : loc + 4] != b"PK\x06\x07":
             raise RuntimeError("ZIP64 locator not found")
         z64_off = struct.unpack_from("<Q", tail, loc + 8)[0]
-        rec = http_range(url, z64_off, z64_off + 55)
+        rec = http_range(url, z64_off, z64_off + 55, size)
         if rec[:4] != b"PK\x06\x06":
             raise RuntimeError("bad ZIP64 end record")
         cd_size, cd_offset = struct.unpack_from("<QQ", rec, 40)
 
     if cd_size > 16 << 20:
         raise RuntimeError(f"central directory too large: {cd_size}")
-    cd = http_range(url, cd_offset, cd_offset + cd_size - 1)
+    cd = http_range(url, cd_offset, cd_offset + cd_size - 1, size)
 
     plan = []
     pos = 0
@@ -217,17 +215,19 @@ def parse_zip_plan(url: str, expected_members: dict[str, int]) -> list[dict]:
 
     plan.sort(key=lambda m: m["csize"])
     for m in plan:
-        lh = http_range(url, m["header"], m["header"] + 29)
+        lh = http_range(url, m["header"], m["header"] + 29, size)
         if lh[:4] != b"PK\x03\x04":
             raise RuntimeError(f"bad local header for {m['name']}")
         lnlen, lelen = struct.unpack_from("<HH", lh, 26)
         m["data"] = m["header"] + 30 + lnlen + lelen
+        if m["data"] + m["csize"] > size:
+            raise RuntimeError(f"member outside IPSW: {m['name']}")
     return plan
 
 
 def download_plan(dev: dict) -> list[dict]:
     if "ota_size" not in dev:
-        return parse_zip_plan(dev["url"], dev["members"])
+        return parse_zip_plan(dev["url"], dev["members"], dev["ipsw_size"])
     # FirmwareDownload.java: the Apple TV ships as a single AEA archive. It
     # has no ZIP CRC; fwprep verifies the archive while unpacking it.
     size = dev["ota_size"]

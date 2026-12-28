@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
+import zipfile
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,11 +40,62 @@ class FetchFirmwareTest(unittest.TestCase):
             with self.subTest(device=device), patch.object(fetch_firmware, 'parse_zip_plan') as plan:
                 self.assertTrue(dev['url'].endswith('.ipsw'))
                 fetch_firmware.download_plan(dev)
-                plan.assert_called_once_with(dev['url'], dev['members'])
+                plan.assert_called_once_with(dev['url'], dev['members'], dev['ipsw_size'])
         tv = fetch_firmware.DEVICES['AppleTV14,1']
         ota, = fetch_firmware.download_plan(tv)
         self.assertEqual(ota, dict(basename=Path(tv['url']).name, data=0, method=0, crc=None,
                                    usize=4966055936, csize=4966055936))
+
+    def test_ipsw_metadata_uses_explicit_bounded_ranges(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('skip', bytes(70000))
+            z.writestr('wanted', b'data')
+        data = archive.getvalue()
+        size = len(data)
+        ranges = []
+
+        def serve(request, timeout):
+            header = request.get_header('Range')
+            self.assertRegex(header, r'^bytes=\d+-\d+$')
+            start, end = map(int, header[6:].split('-'))
+            ranges.append((start, end))
+            response = io.BytesIO(data[start:end+1])
+            response.status = 206
+            response.headers = {'Content-Range': f'bytes {start}-{end}/{size}'}
+            return response
+
+        with patch.object(fetch_firmware.urllib.request, 'urlopen', side_effect=serve):
+            member, = fetch_firmware.parse_zip_plan('https://example.invalid/test.ipsw', {'wanted': 4}, size)
+        self.assertEqual(ranges[0], (size - 65536, size - 1))
+        self.assertEqual(data[member['data']:member['data'] + member['csize']], b'data')
+
+    def test_ipsw_rejects_invalid_ranges_and_changed_archive_without_retry(self):
+        url = 'https://example.invalid/test.ipsw'
+        with patch.object(fetch_firmware.urllib.request, 'urlopen') as get:
+            for start, end in [(-1, 5), (4, 3), (0, 16)]:
+                with self.assertRaises(ValueError):
+                    fetch_firmware.http_range(url, start, end, 16)
+            get.assert_not_called()
+            get.return_value = ShortBodyResponse(None)
+            with self.assertRaisesRegex(RuntimeError, 'unexpected Content-Range'):
+                fetch_firmware.http_range(url, 0, 15, 17)
+            get.assert_called_once()
+            get.side_effect = urllib.error.HTTPError(url, 416, 'Range Not Satisfiable', {}, None)
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch_firmware.http_range(url, 0, 15, 16)
+            self.assertEqual(get.call_count, 2)
+
+    def test_ipsw_metadata_retries_transient_errors_and_short_reads(self):
+        url = 'https://example.invalid/test.ipsw'
+        response = io.BytesIO(b'a' * 16)
+        response.status = 206
+        response.headers = {'Content-Range': 'bytes 0-15/16'}
+        replies = [urllib.error.HTTPError(url, 503, 'Unavailable', {}, None), ShortBodyResponse(None), response]
+        with patch.object(fetch_firmware.urllib.request, 'urlopen', side_effect=replies), \
+                patch.object(fetch_firmware.time, 'sleep') as sleep:
+            self.assertEqual(fetch_firmware.http_range(url, 0, 15, 16), b'a' * 16)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
 
     def test_ota_resumes_at_its_file_offset_and_checks_the_header(self):
         url = 'https://example.invalid/tv.aea'
