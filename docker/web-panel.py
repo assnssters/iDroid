@@ -27,7 +27,11 @@ except ImportError:  # Older hosts running the script outside Docker can still u
     WSConnection = None
 
 FRAME, POWER, TOUCH, KEY = 0x42464449, 0x57504449, 0x43544449, 0x594B4449
+WHEEL = 0x52434449  # IDCR, kernel/hostlink.h: Digital Crown or vertical scrolling
+POINTER = 0x54504449  # IDPT, absolute position and mouse buttons
 TOUCH_SLOTS = 5  # kernel/iokit.cpp: g_fingers[5]
+SYSTEMS = {"iPad14,1": "iPadOS", "MacBookAir10,1": "macOS", "Watch7,1": "watchOS",
+           "AppleTV14,1": "tvOS", "HomeAccessory17,1": "HomeView"}
 
 HTML_PAGE = """<!doctype html>
 <html lang="en">
@@ -35,7 +39,7 @@ HTML_PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101114">
-<title>iDroid (Docker)</title>
+<title>iDroid · __SYSTEM__</title>
 <style>
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   html { background: #101114; color-scheme: dark; }
@@ -76,7 +80,14 @@ HTML_PAGE = """<!doctype html>
     background: #000c; font-size: 14px; padding: 20px; text-align: center; pointer-events: none;
   }
   footer { height: var(--bottom); padding-top: 10px; }
-  .bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .bar { display: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
+  [data-system=iOS] #mobile, [data-system=iPadOS] #mobile, [data-system=HomeView] #homeview,
+  [data-system=macOS] #mac, [data-system=watchOS] #watch, [data-system=tvOS] #tv { display: grid; }
+  body:not(.expanded):is([data-system=macOS], [data-system=tvOS]) #stage { border-radius: 4px; }
+  [data-system=macOS] #stage { cursor: default; }
+  .bar span { font-size: 18px; line-height: 18px; }
+  #typing { width: 100%; height: 26px; border: 0; font-size: 16px; text-align: center; }
+  #typing:not([hidden]) + #meta { display: none; }
   button {
     cursor: pointer; font: inherit; font-size: 11px; padding: 0; color: #e6e8ee; gap: 4px;
     height: 52px; justify-content: center; flex-direction: column; touch-action: manipulation;
@@ -99,7 +110,7 @@ HTML_PAGE = """<!doctype html>
     height: auto; width: auto; flex-direction: column; align-items: start; gap: 6px; padding-top: 12px; }
 </style>
 </head>
-<body>
+<body data-system="__SYSTEM__">
   <header>
     <div class="stats">
       <span id="rate" title="Decoded frames per second"><b id="fps">–</b> FPS</span>
@@ -111,17 +122,47 @@ HTML_PAGE = """<!doctype html>
     </button>
   </header>
   <div id="stage">
-    <img id="screen" data-frame="0" alt="iOS screen" draggable="false">
-    <div id="status">Waiting for the first iOS frame…</div>
+    <img id="screen" data-frame="0" alt="__SYSTEM__ screen" draggable="false">
+    <div id="status">Waiting for the first __SYSTEM__ frame…</div>
   </div>
   <footer>
-    <div class="bar">
+    <div class="bar" id="mobile">
       <button onclick="homeSwipe()" title="Home Swipe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9H3zM9 20v-7h6v7"/></svg>Home</button>
       <button onclick="sendKey('power')" title="Wake / Power"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9m5-6a9 9 0 1 1-10 0"/></svg>Power</button>
       <button onclick="sendKey('voldown')" title="Volume down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3zM17 12h5"/></svg>Vol −</button>
       <button onclick="sendKey('volup')" title="Volume up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3zM17 12h5m-2.5-2.5v5"/></svg>Vol +</button>
       <button onclick="controlCenter()" title="Control Center"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="6" rx="3"/><rect x="2" y="14" width="20" height="6" rx="3"/><path d="M6 7h.1M18 17h.1" stroke-width="3"/></svg>Control</button>
     </div>
+    <div class="bar" id="tv">
+      <button onclick="sendKey('Escape')"><span>‹</span>Back</button>
+      <button onclick="sendKey('ArrowLeft')"><span>←</span>Left</button>
+      <button onclick="sendKey('ArrowUp')"><span>↑</span>Up</button>
+      <button onclick="sendKey('Enter')"><span>●</span>Select</button>
+      <button onclick="sendKey('ArrowDown')"><span>↓</span>Down</button>
+      <button onclick="sendKey('ArrowRight')"><span>→</span>Right</button>
+      <button onclick="sendKey('tvhome')"><span>⌂</span>Home</button>
+    </div>
+    <div class="bar" id="homeview">
+      <button onclick="homeSwipe()"><span>⌂</span>Home</button>
+      <button onclick="sendKey('power')"><span>◯</span>Power</button>
+      <button onclick="sendKey('voldown')"><span>−</span>Vol −</button>
+      <button onclick="sendKey('volup')"><span>+</span>Vol +</button>
+    </div>
+    <div class="bar" id="watch">
+      <button onclick="sendKey('home')" title="Press Digital Crown"><span>◉</span>Crown</button>
+      <button onclick="sendKey('power')" title="Press side button"><span>▯</span>Side</button>
+      <button onclick="wheel(-24)" title="Turn Digital Crown up"><span>↑</span>Up</button>
+      <button onclick="wheel(24)" title="Turn Digital Crown down"><span>↓</span>Down</button>
+    </div>
+    <div class="bar" id="mac">
+      <button id="keyboard" title="Show keyboard"><span>⌨</span>Keyboard</button>
+      <button onclick="sendKey('Escape')"><span>⎋</span>Esc</button>
+      <button onclick="sendKey('Tab')"><span>⇥</span>Tab</button>
+      <button onclick="sendKey('Backspace')"><span>⌫</span>Delete</button>
+      <button onclick="sendKey('Enter')"><span>↵</span>Return</button>
+    </div>
+    <input id="typing" hidden aria-label="Type on macOS" placeholder="Type on macOS · US keyboard"
+           autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
     <div id="meta">Connecting...</div>
   </footer>
 <script>
@@ -132,6 +173,7 @@ const metaEl = document.getElementById('meta');
 const fpsEl = document.getElementById('fps');
 const delayEl = document.getElementById('delay');
 const full = document.getElementById('fullscreen');
+const system = document.body.dataset.system;
 let panelReady = img.hasAttribute('src');
 
 const pointers = new Map();
@@ -146,6 +188,20 @@ function coords(e) {
     Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
     Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
   ];
+}
+
+// The TV takes relative motion on a small remote touchpad. Start each
+// gesture in its centre, so a tap near an edge can still swipe in any direction.
+function moveTouch(e, p) {
+  if (system !== 'tvOS') {
+    [p.x, p.y] = coords(e);
+    return;
+  }
+  const dx = e.clientX - p.startX, dy = e.clientY - p.startY;
+  if (!p.moved && Math.hypot(dx, dy) < 8) return;
+  p.moved = true;
+  p.x = Math.min(1, Math.max(0, .5 + dx / 200));
+  p.y = Math.min(1, Math.max(0, .5 + dy / 200));
 }
 
 async function flushQueue() {
@@ -201,35 +257,59 @@ for (const type of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', '
 }
 stage.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (e.button !== 0 || !panelReady || !controlsReady() || pointers.has(e.pointerId)) return;
+  if (!panelReady || !controlsReady() || pointers.has(e.pointerId)) return;
+  if (system === 'macOS') {
+    if (!e.isPrimary || pointers.size || e.button < 0 || e.button > 2) return;
+    stage.focus({preventScroll: true});
+    stage.setPointerCapture(e.pointerId);
+    const [x, y] = coords(e);
+    const p = {x, y, buttons: e.buttons & 7};
+    pointers.set(e.pointerId, p);
+    post('/api/pointer', {phase: 0, ...p});
+    return;
+  }
+  if (e.button !== 0 || (system === 'tvOS' && pointers.size)) return;
   const held = Array.from(pointers.values(), p => p.finger);
   const finger = slots.find(slot => !held.includes(slot));
   if (finger === undefined) return;
   stage.setPointerCapture(e.pointerId);
-  const [x, y] = coords(e);
-  pointers.set(e.pointerId, {finger, x, y});
+  const [x, y] = system === 'tvOS' ? [.5, .5] : coords(e);
+  const p = {finger, x, y};
+  if (system === 'tvOS') Object.assign(p, {startX: e.clientX, startY: e.clientY});
+  pointers.set(e.pointerId, p);
   post('/api/touch', {phase: 0, finger, x, y});
 });
 stage.addEventListener('pointermove', (e) => {
   const p = pointers.get(e.pointerId);
+  if (system === 'macOS') {
+    if (!panelReady || (!p && (pointers.size || e.pointerType !== 'mouse' || e.buttons))) return;
+    const [x, y] = coords(e);
+    if (p) Object.assign(p, {x, y});
+    post('/api/pointer', {phase: 1, x, y, buttons: p ? p.buttons : 0});
+    return;
+  }
   if (!p) return;
-  [p.x, p.y] = coords(e);
-  post('/api/touch', {phase: 1, ...p});
+  moveTouch(e, p);
+  post('/api/touch', {phase: 1, finger: p.finger, x: p.x, y: p.y});
 });
 function endPointer(e, phase) {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   pointers.delete(e.pointerId);
   // Cancel events may have no coordinates. Keep the last real position.
-  if (phase === 2) [p.x, p.y] = coords(e);
-  post('/api/touch', {phase, ...p});
+  if (phase === 2) moveTouch(e, p);
+  if (system === 'macOS') post('/api/pointer', {phase, x: p.x, y: p.y, buttons: 0});
+  else {
+    const select = system === 'tvOS' && phase === 2 && !p.moved;
+    post('/api/touch', {phase: select ? 3 : phase, finger: p.finger, x: p.x, y: p.y});
+    if (select) sendKey('Enter');
+  }
 }
 stage.addEventListener('pointerup', (e) => endPointer(e, 2));
 stage.addEventListener('pointercancel', (e) => endPointer(e, 3));
 stage.addEventListener('lostpointercapture', (e) => endPointer(e, 3));
 function cancelTouches() {
-  for (const p of pointers.values()) post('/api/touch', {phase: 3, ...p});
-  pointers.clear();
+  for (const pointerId of pointers.keys()) endPointer({pointerId}, 3);
 }
 window.addEventListener('blur', cancelTouches);
 window.addEventListener('pagehide', cancelTouches);
@@ -262,6 +342,48 @@ window.addEventListener('keydown', e => {
 });
 
 function sendKey(name) { post('/api/key', {name}); }
+function wheel(dy) { post('/api/wheel', {dy}); }
+if (system === 'watchOS' || system === 'macOS') {
+  stage.addEventListener('wheel', e => {
+    if (!panelReady || !e.deltaY || e.ctrlKey) return;
+    e.preventDefault();
+    const lines = e.deltaMode === 0 ? e.deltaY / 40 : e.deltaY;
+    const dy = lines * (system === 'watchOS' ? 8 : -1);
+    wheel(Math.max(-120, Math.min(120, dy)));
+  }, {passive: false});
+}
+if (system === 'macOS' || system === 'tvOS') {
+  // Limit typing to the focused guest or its explicit soft keyboard field.
+  const typing = document.getElementById('typing');
+  stage.tabIndex = 0;
+  if (system === 'tvOS') stage.addEventListener('pointerdown', () => stage.focus({preventScroll: true}));
+  document.getElementById('keyboard').onclick = () => {
+    typing.hidden = false;
+    typing.focus({preventScroll: true});
+  };
+  typing.onblur = () => { typing.value = ''; typing.hidden = true; };
+  typing.onbeforeinput = e => {
+    if (e.inputType === 'deleteContentBackward') {
+      e.preventDefault();
+      if (panelReady) sendKey('Backspace');
+    }
+  };
+  typing.oninput = e => {
+    if (e.isComposing) return;
+    const text = typing.value;
+    typing.value = '';
+    if (panelReady) for (const key of text.slice(0, 64)) if (/^[ -~]$/.test(key)) sendKey(key);
+  };
+  const special = ['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+  for (const target of [stage, typing]) target.addEventListener('keydown', e => {
+    if (!panelReady || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || (e.shiftKey && e.key === 'Tab')) return;
+    if (e.key === 'Escape' && document.body.classList.contains('expanded')) return;
+    if (system === 'tvOS' && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) return;
+    if (!special.includes(e.key) && !(target === stage && /^[ -~]$/.test(e.key))) return;
+    e.preventDefault();
+    sendKey(e.key);
+  });
+}
 function homeSwipe() { post('/api/swipe', {x0: 0.5, y0: 0.995, x1: 0.5, y1: 0.4, duration: 0.25}); }
 function controlCenter() { post('/api/swipe', {x0: 0.85, y0: 0.0, x1: 0.85, y1: 0.45, duration: 0.25}); }
 
@@ -273,7 +395,7 @@ function showStatus(s, transport) {
   } else {
     pointers.clear();
     statusEl.style.display = 'flex';
-    statusEl.textContent = s.connected ? 'Waiting for the first iOS frame…' : 'Waiting for the iOS display service…';
+    statusEl.textContent = s.connected ? `Waiting for the first ${system} frame…` : `Waiting for the ${system} display service…`;
     metaEl.textContent = `${transport} | ${s.connected ? 'Panel connected' : 'Panel disconnected'}`;
   }
 }
@@ -436,7 +558,18 @@ KEY_CODES = {
     "volup": (0x0C, 0xE9),
     "voldown": (0x0C, 0xEA),
     "home": (0x0C, 0x40),
+    "tvhome": (0x0C, 0x60),
 }
+
+# USB HID Keyboard/Keypad page (0x07), US layout. A key is always sent as a
+# complete press, including Shift where required, so no modifier can stay held.
+KEYBOARD = {"Enter": 40, "Escape": 41, "Backspace": 42, "Tab": 43, " ": 44, "Delete": 76,
+            "ArrowRight": 79, "ArrowLeft": 80, "ArrowDown": 81, "ArrowUp": 82}
+KEYBOARD.update({c: i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz1234567890", 4)})
+KEYBOARD.update({c: i for i, c in enumerate("-=[]\\", 45)})
+KEYBOARD.update({c: i for i, c in enumerate(";'`,./", 51)})
+SHIFTED = dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"~<>?',
+                   "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./", strict=True))
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytearray:
@@ -472,6 +605,7 @@ class PanelBridge:
         self.send_lock = threading.Lock()
         self.input_lock = threading.Lock()
         self.contacts = {}  # panel slot -> (WebSocket owner or None for HTTP, x, y)
+        self.mouse = None  # (owner, x, y) while a button is held
         self.connected = False
         self.power = True
         self.width = 0
@@ -525,6 +659,7 @@ class PanelBridge:
                     self.cond.notify_all()
                 with self.input_lock:
                     self.contacts.clear()
+                    self.mouse = None
                 if s is not None:
                     try:
                         s.close()
@@ -571,17 +706,38 @@ class PanelBridge:
                 if source is owner:
                     self._send_touch(3, x, y, finger)
                     del self.contacts[finger]
+            if self.mouse and self.mouse[0] is owner:
+                self._send_pointer(0, *self.mouse[1:])
+                self.mouse = None
+
+    def _send_pointer(self, buttons: int, x: float, y: float) -> bool:
+        return self.send_raw(struct.pack('<IIIff', POINTER, buttons, 1, x, y))
+
+    def pointer(self, buttons: int, x: float, y: float, owner=None) -> bool:
+        with self.input_lock:
+            if self.mouse and self.mouse[0] is not None and self.mouse[0] is not owner:
+                return False
+            sent = self._send_pointer(buttons, x, y)
+            self.mouse = (owner, x, y) if sent and buttons else None
+            return sent
 
     def key(self, name: str) -> bool:
-        if name not in KEY_CODES:
+        if name in KEY_CODES:
+            page, usage = KEY_CODES[name]
+        elif name in KEYBOARD or name in SHIFTED:
+            page, usage = 7, KEYBOARD[SHIFTED.get(name, name)]
+        else:
             return False
-        page, usage = KEY_CODES[name]
+        keys = [0xE1, usage] if name in SHIFTED else [usage]
         with self.input_lock:
-            ok = self.send_raw(struct.pack("<IIIII", KEY, page, usage, 1, 0))
-            if not ok:
+            if not self.send_raw(b''.join(struct.pack('<5I', KEY, page, code, 1, 0) for code in keys)):
                 return False
-            time.sleep(0.06)
-            return self.send_raw(struct.pack("<IIIII", KEY, page, usage, 0, 0))
+            time.sleep(0.02 if page == 7 else 0.06)
+            return self.send_raw(b''.join(struct.pack('<5I', KEY, page, code, 0, 0) for code in reversed(keys)))
+
+    def wheel(self, dy: float) -> bool:
+        with self.input_lock:
+            return self.send_raw(struct.pack('<If3I', WHEEL, dy, 0, 0, 0))
 
     def swipe(self, x0: float, y0: float, x1: float, y1: float, duration: float = 0.25) -> None:
         duration = max(0.02, min(float(duration), 5.0))
@@ -681,11 +837,18 @@ def dispatch_control(bridge, path, data, owner=None):
         x = control_number(data, "x", 0.5, 0.0, 1.0)
         y = control_number(data, "y", 0.5, 0.0, 1.0)
         bridge.touch(int(phase), x, y, int(finger), owner)
+    elif path == "/api/pointer":
+        buttons = control_number(data, "buttons", 0, 0, 7)
+        if not isinstance(buttons, int):
+            raise InvalidControl("buttons must be an integer")
+        bridge.pointer(buttons, control_number(data, "x", 0.5, 0, 1), control_number(data, "y", 0.5, 0, 1), owner)
     elif path == "/api/key":
         name = data.get("name", "")
-        if not isinstance(name, str) or name not in KEY_CODES:
+        if not isinstance(name, str) or (name not in KEY_CODES and name not in KEYBOARD and name not in SHIFTED):
             raise InvalidControl(f"unknown key: {name!r}")
         bridge.key(name)
+    elif path == "/api/wheel":
+        bridge.wheel(control_number(data, "dy", 0, -120, 120))
     elif path == "/api/swipe":
         bridge.swipe(
             control_number(data, "x0", 0.5, 0.0, 1.0),
@@ -840,6 +1003,9 @@ class WebViewer:
 
 
 def make_handler(bridge: PanelBridge):
+    system = SYSTEMS.get(os.environ.get('IDROID_DEVICE'), 'iOS')
+    viewer = HTML_PAGE.replace('__SYSTEM__', system)
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         disable_nagle_algorithm = True
@@ -893,7 +1059,7 @@ def make_handler(bridge: PanelBridge):
             if self.path in ("/", "/index.html"):
                 with bridge.lock:
                     jpg, frame = bridge.jpeg, bridge.frames
-                page = HTML_PAGE
+                page = viewer
                 if jpg:
                     preview = base64.b64encode(jpg).decode("ascii")
                     page = page.replace('data-frame="0"',

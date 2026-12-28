@@ -232,6 +232,10 @@ ships its own viewer. The local viewer supports up to five fingers, forwards lon
 presses to iOS, and shows FPS, round-trip time and a **Fullscreen** button above
 the display.
 
+This fork also supports iPadOS, macOS, watchOS, tvOS and HomeView. See
+[Docker guests on ARM64 Linux](docker/README.md) for the device names, optional
+iDroid assistant for iOS and the Linux graphics service required by the last four systems.
+
 ### Troubleshooting & bug reports
 
 Read [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before opening an issue. Right after the problem,

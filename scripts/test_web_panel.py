@@ -14,6 +14,7 @@ import sys
 import threading
 import types
 import unittest
+from unittest.mock import patch
 
 try:
     from PIL import Image
@@ -69,6 +70,14 @@ class ControlBody(unittest.TestCase):
             self.calls.append(("key", name))
             return True
 
+        def pointer(self, buttons, x, y, owner=None):
+            self.calls.append(('pointer', buttons, x, y))
+            return True
+
+        def wheel(self, dy):
+            self.calls.append(('wheel', dy))
+            return True
+
         def swipe(self, x0, y0, x1, y1, duration=0.25):
             self.calls.append(("swipe", x0, y0, x1, y1, duration))
 
@@ -114,6 +123,15 @@ class ControlBody(unittest.TestCase):
         self.assertEqual(seen.get("error", (None,))[0], 400)
         self.assertEqual(calls, [])
 
+    def test_invalid_pointer_and_wheel_controls(self):
+        for name, body in [('pointer', b'{"buttons":true}'), ('pointer', b'{"buttons":1.5}'),
+                           ('pointer', b'{"buttons":8}'), ('pointer', b'{"x":-1}'),
+                           ('wheel', b'{"dy":121}'), ('wheel', b'{"dy":null}')]:
+            with self.subTest(body=body):
+                seen, calls = self.post('/api/' + name, body)
+                self.assertEqual(seen['error'][0], 400)
+                self.assertEqual(calls, [])
+
     def test_a_good_body_still_reaches_the_panel(self):
         seen, calls = self.post("/api/touch", b'{"phase": 0, "x": 0.25, "y": 0.5}')
         self.assertEqual(seen.get("response"), 204)
@@ -150,6 +168,49 @@ class Viewer(unittest.TestCase):
         response = conn.getresponse()
         self.addCleanup(response.close)
         return response
+
+    def test_viewer_uses_the_selected_system(self):
+        for device, name in [('iPhone14,7', 'iOS'), ('iPad14,1', 'iPadOS'), ('MacBookAir10,1', 'macOS'),
+                             ('Watch7,1', 'watchOS'), ('AppleTV14,1', 'tvOS'), ('HomeAccessory17,1', 'HomeView')]:
+            with self.subTest(device=device), patch.dict(web_panel.os.environ, IDROID_DEVICE=device):
+                self.server.RequestHandlerClass = web_panel.make_handler(self.bridge)
+                page = self.get('/').read().decode()
+                self.assertIn(f'data-system="{name}"', page)
+                self.assertIn(f'alt="{name} screen"', page)
+                self.assertNotIn('__SYSTEM__', page)
+
+    def test_pointer_drag_belongs_to_one_viewer_and_releases_on_disconnect(self):
+        sent = []
+        self.bridge.send_raw = lambda raw: sent.append(struct.unpack('<IIIff', raw)) or True
+        first, second = object(), object()
+        web_panel.dispatch_control(self.bridge, '/api/pointer', {'x': .25, 'buttons': 1}, first)
+        self.assertFalse(self.bridge.pointer(0, 0, 0, second))
+        self.bridge.cancel_touches(second)
+        self.assertTrue(self.bridge.pointer(1, .75, .5, first))
+        self.bridge.cancel_touches(first)
+        self.assertEqual(sent, [(0x54504449, b, 1, x, .5) for b, x in [(1, .25), (1, .75), (0, .75)]])
+        self.assertIsNone(self.bridge.mouse)
+
+    def test_watch_and_tv_hid_commands(self):
+        sent = []
+        self.bridge.send_raw = lambda raw: sent.append(raw) or True
+        web_panel.dispatch_control(self.bridge, '/api/wheel', {'dy': -24})
+        self.assertEqual(struct.unpack('<If3I', sent.pop()), (0x52434449, -24, 0, 0, 0))
+        for name, page, usage in [('home', 12, 64), ('power', 12, 48), ('tvhome', 12, 96),
+                                  ('Enter', 7, 40), ('Escape', 7, 41), ('ArrowLeft', 7, 80)]:
+            web_panel.dispatch_control(self.bridge, '/api/key', {'name': name})
+            self.assertEqual([struct.unpack('<5I', packet) for packet in sent],
+                             [(web_panel.KEY, page, usage, down, 0) for down in [1, 0]])
+            sent.clear()
+
+    def test_mac_keyboard_releases_shift_after_the_key(self):
+        sent = []
+        self.bridge.send_raw = lambda raw: sent.extend(struct.iter_unpack('<5I', raw)) or True
+        for name in ['A', '?', '0']:
+            web_panel.dispatch_control(self.bridge, '/api/key', {'name': name})
+        self.assertEqual([(page, usage, down) for _, page, usage, down, _ in sent],
+                         [(7, 225, 1), (7, 4, 1), (7, 4, 0), (7, 225, 0),
+                          (7, 225, 1), (7, 56, 1), (7, 56, 0), (7, 225, 0), (7, 39, 1), (7, 39, 0)])
 
     def test_snapshot_in_first_response_and_complete_static_mjpeg_frame(self):
         self.assertNotIn(b"data:image/jpeg;base64,", self.get("/").read())
