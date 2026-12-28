@@ -23,11 +23,15 @@ class FirstBoot(unittest.TestCase):
         (self.data / 'firmware').mkdir()
         (self.data / 'firmware/example.ipsw').touch()
         for name, body in [('fwprep', '''
+            if [[ "$1" == job ]]; then
+                test -x "$IDROID_DATA/root/usr/libexec/idroid-installd"
+                exit 0
+            fi
             test "$1" = install
             mkdir -p "$(dirname "$SYNC")"
             if [[ ! -e "$SYNC" ]]; then echo seed > "$SYNC"; fi
             touch "$IDROID_DATA/root/.system-volume" "$IDROID_DATA/root/private/var/.data-volume"
-        '''), ('ikernel', 'echo boot')]:
+        '''), ('ikernel', 'echo boot'), ('python3', 'echo "$@" >> "$IDROID_DATA/workers"')]:
             path = self.data / name
             path.write_text('#!/bin/bash -e\n' + body)
             path.chmod(0o755)
@@ -59,3 +63,31 @@ class FirstBoot(unittest.TestCase):
         self.boot('iPhone14,7')
         self.assertTrue(self.sync.exists())
         self.assertFalse(self.backup.exists())
+
+    def mount_assistant(self):
+        guest = self.data / 'guest'
+        app = guest / 'Install.app'
+        app.mkdir(parents=True)
+        (app / 'Info.plist').write_bytes(b'metadata')
+        (app / 'Install').write_bytes(b'assistant')
+        (app / 'Install').chmod(0o755)
+        (guest / 'idroid-installd').write_bytes(b'installer')
+
+    def test_ipad_ignores_iphone_assistant(self):
+        self.mount_assistant()
+        self.boot('iPad14,1')
+        self.assertFalse((self.data / 'root/private/var/mobile/Media/iDroidInbox').exists())
+        self.assertFalse((self.data / 'workers').exists())
+
+    def test_iphone_queues_assistant_once_and_starts_worker_each_boot(self):
+        self.mount_assistant()
+        var = self.data / 'root/private/var'
+        inbox = var / 'mobile/Media/iDroidInbox'
+        workers = self.data / 'workers'
+        self.boot('iPhone14,7')
+        self.assertEqual((inbox / 'iDroid/Payload/Install.app/Install').read_bytes(), b'assistant')
+        self.assertTrue((var / 'idroid/assistant-queued').is_file())
+        shutil.rmtree(inbox / 'iDroid')  # the installer consumed the request
+        self.boot('iPhone14,7')
+        self.assertEqual(list(inbox.iterdir()), [])
+        self.assertEqual(workers.read_text().splitlines(), [f'-I /opt/idroid/docker/guest-share.py {self.data}'] * 2)
