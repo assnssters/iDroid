@@ -33,6 +33,34 @@ DEVICES = {
             "141-10327-223.dmg.aea": 8388608000,
         },
     },
+    "iPad14,1": {
+        "name": "iPad mini (6th generation, iPadOS 27.2.1 / 24B156)",
+        "url": (
+            "https://updates.cdn-apple.com/2026FallFCS/"
+            "3817acb0-03ca-45b0-9e74-e37622c5d7a6/"
+            "iPad_Fall_2021_27.2.1_24B156_Restore.ipsw"
+        ),
+        "members": {
+            "Firmware/all_flash/DeviceTree.j310ap.im4p": 40094,
+            "141-08824-252.dmg": 8965061,
+            "141-09336-234.dmg.aea": 2415919104,
+            "141-10472-224.dmg.aea": 8053063680,
+        },
+    },
+    "MacBookAir10,1": {
+        "name": "MacBook Air (M1, macOS 27.2.1 / 26B131)",
+        "url": (
+            "https://updates.cdn-apple.com/2026FallFCS/"
+            "c202a724-db7e-4d56-917b-110aa0226507/"
+            "UniversalMac_27.2.1_26B131_Restore.ipsw"
+        ),
+        "members": {
+            "Firmware/all_flash/DeviceTree.j313ap.im4p": 43125,
+            "141-12233-179.dmg": 32865328,
+            "141-12293-176.dmg.aea": 2415919104,
+            "141-12228-174.dmg.aea": 11274289152,
+        },
+    },
     "Watch7,1": {
         "name": "Apple Watch Series 9 (watchOS 27.2 / 24S118)",
         "url": (
