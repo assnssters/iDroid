@@ -19,6 +19,7 @@ import urllib.request
 import zlib
 
 CONTENT_RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
+SLOW_RESUME_MIN_BYTES = 256 << 20
 
 DEVICES = {
     "iPhone14,7": {
@@ -261,6 +262,7 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
 
     total = m["csize"]
     retries = 0
+    slow_resumes = 0
     while have < total:
         started_have = have
         want_start = m["data"] + have
@@ -272,9 +274,9 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
                 "User-Agent": "iDroid-docker/1.0",
             },
         )
-        t0 = time.monotonic()
-        last_log = t0
+        last_log = time.monotonic()
         last_bytes = have
+        slow_samples = 0
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 r_start, r_end, _ = parse_content_range(resp)
@@ -287,7 +289,7 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
                     while have < total:
                         buf = resp.read(min(1 << 20, total - have))
                         if not buf:
-                            break
+                            raise RuntimeError(f"short range body: got {have - started_have} of {total - started_have} bytes")
                         f.write(buf)
                         have += len(buf)
                         now = time.monotonic()
@@ -301,8 +303,14 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
                             )
                             last_log = now
                             last_bytes = have
-                if have < total:
-                    raise RuntimeError(f"short range body: got {have - started_have} of {total - started_have} bytes")
+                            # An Apple CDN connection can keep trickling below 1 MiB/s
+                            # for an entire multi-GB image without ever timing out.
+                            # Resume twice at most, so slow links can still finish.
+                            slow_samples = slow_samples + 1 if rate < 2.0 else 0
+                            if slow_samples >= 3 and slow_resumes < 2 and total - have >= SLOW_RESUME_MIN_BYTES:
+                                slow_resumes += 1
+                                print(f"[fetch] {m['basename']}: slow connection, resuming at byte {have}...", flush=True)
+                                break
             retries = 0
         except Exception as e:
             if have > started_have:

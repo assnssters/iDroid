@@ -136,6 +136,36 @@ class FetchFirmwareTest(unittest.TestCase):
             self.assertEqual((Path(out) / "member.bin").read_bytes(), data)
             self.assertFalse(part.exists())
 
+    def test_slow_response_resumes_twice_without_gaps_or_duplicates(self):
+        data = b'abcdefghijklm'
+        member = dict(basename='member.bin', data=20, csize=len(data), usize=len(data),
+                      method=0, crc=zlib.crc32(data))
+        ranges = []
+
+        class Trickle(io.BytesIO):
+            def read(self, size):
+                return super().read(1)
+
+        def serve(request, timeout):
+            value = request.get_header('Range')
+            ranges.append(value)
+            start = int(value.split('=')[1].split('-')[0])
+            response = Trickle(data[start - member['data']:])
+            response.status = 206
+            response.headers = {'Content-Range': f'bytes {start}-32/100'}
+            return response
+
+        for minimum, expected in [(1, ['bytes=20-32', 'bytes=23-32', 'bytes=26-32']), (11, ['bytes=20-32'])]:
+            ranges.clear()
+            with self.subTest(minimum=minimum), tempfile.TemporaryDirectory() as out, \
+                    patch.object(fetch_firmware, 'SLOW_RESUME_MIN_BYTES', minimum), \
+                    patch.object(fetch_firmware.time, 'monotonic', side_effect=range(0, 150, 5)), \
+                    patch.object(fetch_firmware.time, 'sleep', side_effect=AssertionError('unexpected retry')), \
+                    patch.object(fetch_firmware.urllib.request, 'urlopen', side_effect=serve):
+                fetch_firmware.fetch_member('https://example.invalid/archive.ipsw', out, member)
+                self.assertEqual(ranges, expected)
+                self.assertEqual((Path(out) / member['basename']).read_bytes(), data)
+
     def test_failed_publish_preserves_compressed_part_for_restart(self):
         member, raw, data = self.deflated_member()
         url = "https://example.invalid/archive.ipsw"
