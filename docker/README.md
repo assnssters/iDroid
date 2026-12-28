@@ -45,9 +45,12 @@ clipboard integration require the Android host. The viewer has no file upload en
 
 ## Experimental headless graphics
 
-The four guests that require Metal use `gpu-host` on the Linux host. It sends the
-display through the existing panel link. A Vulkan implementation is required;
-the Actions setup uses Mesa Lavapipe, so graphics use CPU time on that runner.
+All six guests can use `gpu-host` on the Linux host. It sends the display through the
+existing panel link. The [Actions workflow](https://github.com/assnssters/iDroid-On-Action/actions/workflows/idroid.yml)
+offers **Enable vGPU** for iOS and iPadOS, which otherwise draw directly on the CPU.
+macOS, watchOS, tvOS and HomeView require Metal and always use the virtual GPU.
+The service needs Vulkan. On Actions, Mesa Lavapipe runs Vulkan on the ARM64 runner's
+CPU, so enabling vGPU can slow the interface even when it helps an app use Metal.
 
 To build the host on Ubuntu 24.04 ARM64, install Rust via rustup (the source pins the
 toolchain), then run from the repository root:
@@ -65,7 +68,9 @@ XDG_RUNTIME_DIR="$PWD/build/gpu/socket" LP_NUM_THREADS=3 \
 ```
 
 Keep the service running. Mount `build/gpu/socket` as `/run/idroid:ro` and a matching
-`reims-graphics.bundle` as `/opt/idroid/guest/reims-graphics.bundle:ro`. Use the Mac
-bundle for macOS and the Watch bundle for the other three guests. Pass
-`--gpu /run/idroid/device` in `IDROID_ARGS`. The [Actions workflow](https://github.com/assnssters/iDroid-On-Action/blob/main/.github/workflows/idroid.yml)
+`reims-graphics.bundle` as `/opt/idroid/guest/reims-graphics.bundle:ro`. Use the iOS
+bundle for both iOS and iPadOS, the Mac bundle for macOS and the Watch bundle for
+watchOS, tvOS and HomeView. `fwprep tv-graphics` adapts the Watch bundle for the latter
+two during startup. Pass `--gpu /run/idroid/device` in `IDROID_ARGS`. The
+[Actions configuration](https://github.com/assnssters/iDroid-On-Action/blob/main/.github/workflows/idroid.yml)
 has the complete per-device arguments, driver setup and macOS display override.
