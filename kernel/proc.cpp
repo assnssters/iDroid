@@ -4157,17 +4157,22 @@ int assume_identity(uint32_t uid, uint32_t gid) {
 // (sandbox_check with no operation) and some insist on.
 void set_sandboxed() { self().sandboxed = true; }
 
-bool sandboxed(int32_t pid) {
+bool sandboxed(int32_t pid, bool profile_query) {
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
-  // On the phone, locationd needs LaunchServices' store to resolve the apps in its
-  // authorization registry. ikernel models a profile as one bit. Reporting that bit
-  // to lsd here makes it refuse the mapping (-54), so even granted clients have no
-  // effective registration. Model the store access for this pair only. locationd
-  // still sees its own profile and decides each client's location authorization.
-  if (p && identity::phone() && !strcmp(self().path, "/usr/libexec/lsd") &&
-      !strcmp(p->path, "/usr/libexec/locationd"))
-    return false;
+  // Compatibility for the phone's LaunchServices client-side map gate. One bit
+  // cannot describe these daemons' store access: lsd must authorize its locationd
+  // and pkd clients, and pkd must also pass its cached self-map/unredaction gate.
+  // Without the latter, UUID discovery lists Share but identifier activation
+  // falls back to a system-appex lookup and returns no record. This is deliberately
+  // query-only: profile vaults and path enforcement must retain the applied bit.
+  // See docs/share-launchservices.md for the observed scope and alternatives.
+  if (profile_query && p && identity::phone()) {
+    if (!strcmp(self().path, "/usr/libexec/lsd") &&
+        (!strcmp(p->path, "/usr/libexec/locationd") || !strcmp(p->path, "/usr/libexec/pkd")))
+      return false;
+    if (pid == self().pid && !strcmp(p->path, "/usr/libexec/pkd")) return false;
+  }
   return p && p->sandboxed;
 }
 

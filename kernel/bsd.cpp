@@ -4983,7 +4983,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         const int32_t target_pid = static_cast<int32_t>(args[1]);
         uint64_t result = 0;
         if (!args[2]) {
-          result = proc::sandboxed(target_pid) ? 1 : 0;
+          result = proc::sandboxed(target_pid, true) ? 1 : 0;
         } else {
           char op[64];
           if (int e = copy_in_str(args[2], op, sizeof op)) return Sys::fail(e);

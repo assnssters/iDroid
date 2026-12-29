@@ -649,7 +649,9 @@ int32_t asid_of_pid(int32_t pid);
 bool audit_session_in_use(int32_t asid);
 // Whether a sandbox profile has been applied to a process (at spawn, or by itself).
 void set_sandboxed();
-bool sandboxed(int32_t pid);
+// Only a no-operation sandbox_check may use LaunchServices query compatibility.
+// Internal checks keep the actual applied-profile bit (the default).
+bool sandboxed(int32_t pid, bool profile_query = false);
 // Whether the running executable image carries a container-bypass entitlement (published at
 // exec in shared process state so remote sandbox_check queries use the running image's policy
 // even if the executable on disk is later replaced).

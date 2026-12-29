@@ -43,6 +43,13 @@ unencrypted arm64 application per archive, up to 4 GiB unpacked, subject to free
 The installer returns progress and the result to the app. Android shared folders and
 clipboard integration require the Android host. The viewer has no file upload endpoint.
 
+On the pinned iPhone firmware, Files → Share → iDroid also needs the kernel's
+[LaunchServices lookup compatibility](../docs/share-launchservices.md). A cached
+Share target can otherwise appear but fail to open the preview. Rebuild `ikernel`
+from this checkout or use the matching prebuilt kernels in the Actions workflow;
+mounting the assistant alone does not update an older image's kernel. The fix is
+phone-only and does not enable the Android folder picker on Linux.
+
 ## Experimental headless graphics
 
 All six guests can use `gpu-host` on the Linux host. It sends the display through the

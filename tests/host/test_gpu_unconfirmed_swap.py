@@ -192,6 +192,13 @@ int main(){
 
 def host_program(source):
     method = function(source, '  int32_t present(uint32_t surface,')
+    # This fixture exercises the Android window lifecycle. The Linux host has
+    # no Android window and returns Unsupported before this path. Select the
+    # Android branch before truncating the method, so its #endif is not lost.
+    guard = method.index('#ifndef __ANDROID__')
+    alternate = method.index('#else', guard)
+    end_guard = method.index('#endif', alternate)
+    method = method[:guard] + method[alternate + len('#else'):end_guard] + method[end_guard + len('#endif'):]
     # Real lifecycle/pacing/publishing prefix, before copy-wait/reporting machinery.
     end = method.index('    const uint64_t seqno = stage.posted(post_present(surface, signal));')
     prefix = method[:end]
