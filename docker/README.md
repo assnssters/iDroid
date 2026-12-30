@@ -46,9 +46,13 @@ clipboard integration require the Android host. The viewer has no file upload en
 On the pinned iPhone firmware, Files → Share → iDroid also needs the kernel's
 [LaunchServices lookup compatibility](../docs/share-launchservices.md). A cached
 Share target can otherwise appear but fail to open the preview. Rebuild `ikernel`
-from this checkout or use the matching prebuilt kernels in the Actions workflow;
+from this checkout or use the matching prebuilt kernel in the Actions workflow;
 mounting the assistant alone does not update an older image's kernel. The fix is
 phone-only and does not enable the Android folder picker on Linux.
+
+The [Sileo setup](../docs/development.md#docker-sileo) uses the same v0.14.1
+kernel with `--packages` and an optional `--tweaks`. The separate `fwprep-sileo`
+helper retains the package jobs used by the standalone installer.
 
 ## Experimental headless graphics
 
@@ -74,7 +78,9 @@ XDG_RUNTIME_DIR="$PWD/build/gpu/socket" LP_NUM_THREADS=3 \
   build/gpu/linux/gpu-host --no-pool --no-frame-hint "$PWD/build/gpu/socket/device"
 ```
 
-Keep the service running. Mount `build/gpu/socket` as `/run/idroid:ro` and a matching
+Keep the service running. For this v0.14.1 host use the driver in the
+[v0.14.1 APK](https://github.com/tiann/iDroid/releases/tag/v0.14.1).
+Mount `build/gpu/socket` as `/run/idroid:ro` and a matching
 `reims-graphics.bundle` as `/opt/idroid/guest/reims-graphics.bundle:ro`. Use the iOS
 bundle for both iOS and iPadOS, the Mac bundle for macOS and the Watch bundle for
 watchOS, tvOS and HomeView. `fwprep tv-graphics` adapts the Watch bundle for the latter

@@ -52,6 +52,7 @@ Apple's other systems are built on the same kernel, so iDroid runs them too: see
 | **watchOS 27.2** | Apple Watch Series 9 | Experimental | 5 GB | 24 GB |
 | **tvOS 27.3** ([guide](docs/tvos.md)) | Apple TV 4K | Experimental | 5 GB | 26 GB |
 | **HomeView Software 27.3** ([guide](docs/homeview.md)) | Apple HomeView | Experimental | 7.4 GB | 29 GB |
+| **visionOS 27.2.1** ([guide](docs/visionos.md)) | Apple Vision Pro | Experimental, single display | 12.3 GB | 45 GB |
 
 Choose one on the welcome screen, and add others later in **Settings → Device**. The app
 downloads and prepares each of them on the phone. They are installed side by side, each with
@@ -117,7 +118,7 @@ The in-app setup guide checks your device automatically. See
 | --- | --- |
 | **Processor** | arm64 with LSE atomics |
 | **Kernel** | Linux 4.19+ without pointer authentication. With it, Linux 5.13+ or a kernel with PAC key control backported (e.g. Android 5.10 GKI). |
-| **Memory** | 6 GB RAM for iOS, 8 GB recommended. Support for 4 GB is experimental. Enable memory expansion if available. |
+| **Memory** | 6 GB RAM minimum (8 GB recommended). Devices with 4 GB or less are not supported. |
 | **Free storage** | 50 GB free for iOS (less when using a local IPSW file), 24 to 65 GB for [the other systems](#supported-systems) |
 | **GPU** | Android 11 or later and a supported GPU ([KNOWN-ISSUES.md](KNOWN-ISSUES.md#gpu)). Other devices are not supported: iOS starts there only once you choose CPU rendering, which is slow. |
 | **Firmware** | iOS 27.2.1 for iPhone 14, or [another system's](#supported-systems), downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
@@ -261,8 +262,8 @@ Want to build iDroid from source, inspect how it works, or contribute?
 ## Legal
 
 iDroid is an independent project, not affiliated with or endorsed by Apple or Google.
-iOS, iPhone, iPad, iPadOS, Mac, macOS, Apple Watch, watchOS, Apple TV and tvOS are trademarks
-of Apple Inc.; Android is a trademark of Google LLC.
+iOS, iPhone, iPad, iPadOS, Mac, macOS, Apple Watch, watchOS, Apple TV, tvOS,
+Apple Vision Pro and visionOS are trademarks of Apple Inc. Android is a trademark of Google LLC.
 
 This repository contains no firmware and no code of Apple's. `kernel/gen/` holds names of
 system calls and MIG routines taken from the tables in Apple's open-source XNU;

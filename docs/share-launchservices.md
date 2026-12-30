@@ -38,7 +38,11 @@ are not patched. Send/receive voucher experiments did not establish a fix for
 this failure and are not part of the change. Full profile-policy emulation is
 outside this compatibility fix.
 
-## Verification
+## Verification before v0.14.1
+
+These results cover the earlier pair of images. The Docker port of v0.14.1
+uses a single kernel with the same lookup change for both package settings.
+The UI checks below have not been repeated on that build.
 
 Host tests exercise both query/enforcement modes, missing PIDs, exact paths,
 callers, applied bits and non-phone controls. Disposable loopback-only guests

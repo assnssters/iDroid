@@ -10,6 +10,13 @@ PANEL_PORT="${IDROID_PANEL_PORT:-27042}"
 WEB_PORT="${IDROID_WEB_PORT:-8080}"
 REFRESH="${IDROID_REFRESH:-60}"
 
+# The v0.14.1 image's fwprep removes static package jobs for its unified daemon.
+# A standalone Sileo tree must have its own helper before we touch the volume.
+if [[ -n ${IDROID_PACKAGE_ROOT:-} && ! -x $IDROID_PACKAGE_ROOT/fwprep-sileo ]]; then
+  echo '[idroid] Missing fwprep-sileo in IDROID_PACKAGE_ROOT; rebuild the Sileo preparation files.' >&2
+  exit 1
+fi
+
 mkdir -p "$FW_DIR"
 
 if [ ! -f "$ROOT_DIR/.system-volume" ] || [ ! -f "$ROOT_DIR/private/var/.data-volume" ]; then
@@ -123,7 +130,7 @@ if [[ -n ${IDROID_PACKAGE_ROOT:-} ]]; then
     mv -T "$stage/jb" "$jb"
     rmdir "$stage"
   fi
-  fwprep job -root "$ROOT_DIR" -packages
+  "$IDROID_PACKAGE_ROOT/fwprep-sileo" job -root "$ROOT_DIR" -packages
 elif [ "$REFRESH_JOBS" = "1" ]; then
   fwprep job -root "$ROOT_DIR" >/dev/null
 fi
